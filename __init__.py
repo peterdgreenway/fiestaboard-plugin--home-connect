@@ -832,7 +832,6 @@ class HomeConnectPlugin(PluginBase):
             "exchange_authorization_code",
             "get_oauth_tokens",
             "clear_stored_tokens",
-            "debug_log_secrets",
         ):
             if key in config and not isinstance(config[key], bool):
                 errors.append(f"{key} must be a boolean")
