@@ -619,10 +619,15 @@ def _in_monitor_window(start: str, end: str, now=None) -> bool:
 
 
 def _fernet_key():
+    """Return the configured Fernet cipher or fail closed if unavailable."""
     try:
         from cryptography.fernet import Fernet
-    except ImportError:
-        return None
+    except ImportError as e:
+        raise RuntimeError(
+            "Secure credential storage is unavailable: install the 'cryptography' package. "
+            "Home Connect credentials will not be stored without encryption."
+        ) from e
+
     raw = (
         os.environ.get("HOME_CONNECT_FERNET_KEY")
         or os.environ.get("FIESTABOARD_SECRET_KEY")
@@ -634,43 +639,43 @@ def _fernet_key():
                 return Fernet(raw.encode("utf-8"))
             digest = hashlib.sha256(raw.encode("utf-8")).digest()
             return Fernet(base64.urlsafe_b64encode(digest))
-        except Exception:
-            pass
+        except Exception as e:
+            raise RuntimeError("Home Connect encryption key is invalid.") from e
     digest = hashlib.sha256(b"fiestaboard-home-connect-v1").digest()
     return Fernet(base64.urlsafe_b64encode(digest))
 
 
 def encrypt_secret(plain: str) -> str:
+    """Encrypt a secret; never downgrade to reversible encoding."""
     if not plain:
         return ""
-    if plain.startswith(("enc:", "obf:")):
+    if plain.startswith("enc:"):
         return plain
     f = _fernet_key()
-    if f is not None:
-        try:
-            return "enc:" + f.encrypt(plain.encode("utf-8")).decode("ascii")
-        except Exception as e:
-            logger.warning("encrypt failed: %s", e)
-    return "obf:" + base64.urlsafe_b64encode(plain.encode("utf-8")).decode("ascii")
+    try:
+        return "enc:" + f.encrypt(plain.encode("utf-8")).decode("ascii")
+    except Exception as e:
+        logger.error("Home Connect credential encryption failed; refusing to store secret.")
+        raise RuntimeError("Home Connect could not encrypt a credential; nothing was stored.") from e
 
 
 def decrypt_secret(stored: str) -> str:
+    """Decrypt an encrypted secret. Obfuscated or unknown formats fail closed."""
     if not stored:
         return ""
     if stored.startswith("enc:"):
         f = _fernet_key()
-        if f is None:
-            return ""
         try:
             return f.decrypt(stored[4:].encode("ascii")).decode("utf-8")
         except Exception as e:
             logger.warning("decrypt failed: %s", e)
             return ""
     if stored.startswith("obf:"):
-        try:
-            return base64.urlsafe_b64decode(stored[4:].encode("ascii")).decode("utf-8")
-        except Exception:
-            return ""
+        logger.error(
+            "Home Connect found a legacy Base64-obfuscated credential; "
+            "it will not be decoded. Re-enter the credential to store it securely."
+        )
+        return ""
     return stored
 
 
