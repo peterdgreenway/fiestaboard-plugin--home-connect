@@ -641,8 +641,11 @@ def _fernet_key():
             return Fernet(base64.urlsafe_b64encode(digest))
         except Exception as e:
             raise RuntimeError("Home Connect encryption key is invalid.") from e
-    digest = hashlib.sha256(b"fiestaboard-home-connect-v1").digest()
-    return Fernet(base64.urlsafe_b64encode(digest))
+    raise RuntimeError(
+        "Secure credential storage is not configured: set HOME_CONNECT_FERNET_KEY "
+        "or FIESTABOARD_SECRET_KEY. Home Connect credentials will not be stored "
+        "or decrypted using a built-in default key."
+    )
 
 
 def encrypt_secret(plain: str) -> str:
