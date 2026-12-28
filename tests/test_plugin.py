@@ -68,3 +68,31 @@ def test_demo():
 def test_window():
     tz = ZoneInfo("Europe/London")
     assert mod._in_monitor_window("07:30", "23:45", datetime(2026, 10, 29, 12, 0, tzinfo=tz))
+
+
+def test_active_programme_progress():
+    assert mod.extract_programme_progress(
+        [{"key": "BSH.Common.Option.ProgramProgress", "value": 37}]
+    ) == "37"
+    assert mod.extract_programme_progress(
+        [{"key": "BSH.Common.Option.ProgramProgress", "value": 12.5}]
+    ) == "12.5"
+
+
+def test_completion_estimated_flag():
+    assert mod.extract_completion_estimated(
+        [{"key": "BSH.Common.Option.RemainingProgramTimeIsEstimated", "value": True}]
+    ) == "YES"
+    assert mod.extract_completion_estimated(
+        [{"key": "BSH.Common.Option.RemainingProgramTimeIsEstimated", "value": False}]
+    ) == "NO"
+
+
+def test_demo_exposes_new_read_only_attributes():
+    p = mod.HomeConnectPlugin({})
+    p.config = {"demo_mode": True}
+    result = p.fetch_data()
+    assert result.data["plugin_version"] == "2.7.2"
+    assert result.data["release_date"] == "Mon, 28-Dec-2026"
+    assert "active_programme" in result.data
+    assert "appliance_1_completion_time" in result.data
