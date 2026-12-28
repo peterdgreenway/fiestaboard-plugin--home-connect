@@ -1060,7 +1060,6 @@ class HomeConnectPlugin(PluginBase):
             headers={
                 "Content-Type": "application/x-www-form-urlencoded",
                 "User-Agent": UA,
-                **({"Accept-Language": accept_language} if accept_language else {}),
             },
         )
         try:
@@ -1442,6 +1441,7 @@ class HomeConnectPlugin(PluginBase):
                 "Authorization": f"Bearer {token}",
                 "Accept": "application/vnd.bsh.sdk.v1+json",
                 "User-Agent": UA,
+                **({"Accept-Language": accept_language} if accept_language else {}),
             },
         )
         last_err: Optional[Exception] = None
@@ -1603,7 +1603,11 @@ class HomeConnectPlugin(PluginBase):
             status_items = self._appliance_status(token, ha_id)
         items.extend(status_items)
         if not self._operation_looks_active(status_items):
-            if _PROGRAM_CACHE.pop(ha_id, None) is not None:
+            has_operation_state = any(
+                "operationstate" in str(it.get("key") or "").lower()
+                for it in status_items
+            )
+            if has_operation_state and _PROGRAM_CACHE.pop(ha_id, None) is not None:
                 _save_persistent_state()
             return items
         needs_name = not bool((_PROGRAM_CACHE.get(ha_id) or {}).get("key"))
