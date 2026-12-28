@@ -1693,6 +1693,8 @@ class HomeConnectPlugin(PluginBase):
         else:
             hint = "Using token priority refresh > id > access"
         return {
+            "plugin_version": "2.7.2",
+            "release_date": "Mon, 28-Dec-2026",
             "oauth_flow": "authorization_code",
             "auth_status": status,
             "authorize_url": (auth_url or "")[:500],
@@ -1722,8 +1724,6 @@ class HomeConnectPlugin(PluginBase):
 
             meta = {
                 **self._auth_meta(),
-                "plugin_version": "2.7.2",
-                "release_date": "Mon, 28-Dec-2026",
                 "monitor_window_active": "YES" if in_window else "NO",
                 "monitor_start": start,
                 "monitor_end": end,
