@@ -111,3 +111,20 @@ def test_appliance_flat_aliases():
     assert mod.appliance_flat_alias("NEFF Main Oven", "Oven") == "main_oven"
     assert mod.appliance_flat_alias("NEFF Microwave & Oven", "Oven") == "microwave_oven"
     assert mod.appliance_flat_alias("Siemens Washing Machine", "Washer") == "washing_machine"
+
+
+def test_induction_hob_alias_and_monitoring_fields():
+    assert mod.appliance_flat_alias("NEFF Induction Hob", "Cooktop") == "induction_hob"
+    fields = mod.extract_hob_monitoring_fields([
+        {"key": "BSH.Common.Setting.PowerState", "value": "BSH.Common.EnumType.PowerState.On"},
+        {"key": "BSH.Common.Status.OperationState", "value": "BSH.Common.EnumType.OperationState.Run"},
+        {"key": "Cooking.Hob.Setting.Ventilation", "value": "Cooking.Hob.EnumType.Ventilation.Level05"},
+        {"key": "Cooking.Common.Option.Hood.IntensiveLevel", "value": "Cooking.Hood.EnumType.IntensiveStage.IntensiveStage1"},
+        {"key": "BSH.Common.Status.RemoteControlActive", "value": True},
+    ])
+    assert fields["power_state"] == "ON"
+    assert fields["operation_state"] == "RUN"
+    assert fields["ventilation_level"] == "5"
+    assert fields["ventilation_intensive_level"] == "INTENSIVE 1"
+    assert fields["remote_control_active"] == "YES"
+    assert fields["child_lock"] == ""
