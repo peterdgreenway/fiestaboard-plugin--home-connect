@@ -559,6 +559,50 @@ def format_completion_time_display(seconds: Optional[int], is_on: bool) -> str:
     return (now + timedelta(seconds=max(0, int(seconds)))).strftime("%H:%M")
 
 
+
+
+def extract_hob_monitoring_fields(items: Optional[list] = None) -> Dict[str, str]:
+    """Extract read-only hob monitoring values only when Home Connect supplies them."""
+    wanted = {
+        "BSH.Common.Setting.PowerState": "power_state",
+        "BSH.Common.Status.OperationState": "operation_state",
+        "BSH.Common.Status.RemoteControlActive": "remote_control_active",
+        "BSH.Common.Status.RemoteControlStartAllowed": "remote_start_allowed",
+        "BSH.Common.Status.LocalControlActive": "local_control_active",
+        "BSH.Common.Setting.ChildLock": "child_lock",
+        "Cooking.Hob.Setting.Ventilation": "ventilation_level",
+        "Cooking.Common.Option.Hood.VentingLevel": "ventilation_level",
+        "Cooking.Common.Option.Hood.IntensiveLevel": "ventilation_intensive_level",
+    }
+    result = {v: "" for v in wanted.values()}
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        field = wanted.get(str(item.get("key") or ""))
+        if not field:
+            continue
+        value = item.get("displayvalue") or item.get("displayValue")
+        if value is None:
+            value = item.get("value")
+        if value is None:
+            continue
+        text_value = str(value)
+        tail = text_value.rsplit(".", 1)[-1]
+        if field == "ventilation_level":
+            if tail == "Off": text_value = "OFF"
+            elif tail.startswith("Level") and tail[5:].isdigit(): text_value = str(int(tail[5:]))
+            elif tail == "AfterRun": text_value = "RUN-ON"
+            else: text_value = tail
+        elif field == "ventilation_intensive_level":
+            text_value = tail.replace("IntensiveStage", "INTENSIVE ").replace("Off", "OFF").strip()
+        elif field in ("power_state", "operation_state"):
+            text_value = tail.replace("DelayedStart", "DELAYED START").upper()
+        elif isinstance(value, bool):
+            text_value = "YES" if value else "NO"
+        result[field] = text_value[:40]
+    return result
+
+
 def appliance_flat_alias(name: str, appliance_type: str = "") -> str:
     """Stable semantic aliases for common appliances, independent of discovery order."""
     value = f"{name or ''} {appliance_type or ''}".lower()
@@ -566,6 +610,8 @@ def appliance_flat_alias(name: str, appliance_type: str = "") -> str:
         return "microwave_oven"
     if "washing machine" in value or "washer" in value:
         return "washing_machine"
+    if "hob" in value or "cooktop" in value or "induction" in value:
+        return "induction_hob"
     if "main oven" in value or ("oven" in value and "microwave" not in value):
         return "main_oven"
     return ""
@@ -1728,7 +1774,7 @@ class HomeConnectPlugin(PluginBase):
         else:
             hint = "Using token priority refresh > id > access"
         return {
-            "plugin_version": "2.7.3",
+            "plugin_version": "2.7.4",
             "release_date": "Mon, 28-Dec-2026",
             "oauth_flow": "authorization_code",
             "auth_status": status,
@@ -1930,6 +1976,7 @@ class HomeConnectPlugin(PluginBase):
                     if ha_id
                     else list(status_items)
                 )
+                hob_fields = extract_hob_monitoring_fields(status_items + time_items)
                 programme = _PROGRAM_CACHE.get(ha_id) or {}
                 programme_key = str(programme.get("key") or "")
                 active_programme = str(programme.get("name") or "")
@@ -1957,6 +2004,8 @@ class HomeConnectPlugin(PluginBase):
                 ) and not any(
                     x in low_st for x in ("off", "inactive", "ready", "idle", "finished", "done")
                 )
+                if hob_fields.get("power_state") == "ON":
+                    is_on = connected
 
                 blob = f"{primary} {detail} {short_status} {short_detail}"
                 remaining = extract_remaining_minutes(time_items, blob)
@@ -2006,6 +2055,7 @@ class HomeConnectPlugin(PluginBase):
                         "completion_time_display": completion_time_display,
                         "completion_estimated": completion_estimated,
                         "completion_estimate_label": completion_estimate_label,
+                        **hob_fields,
                         "status": short_status[:15],
                         "status_full": primary[:80],
                         "detail": short_detail[:15],
@@ -2094,6 +2144,9 @@ class HomeConnectPlugin(PluginBase):
                         "programme_progress_display", "remaining_minutes", "remaining_seconds",
                         "remaining_duration_display", "completion_time", "completion_time_display",
                         "completion_estimated", "completion_estimate_label", "status", "is_on",
+                        "power_state", "operation_state", "remote_control_active",
+                        "remote_start_allowed", "local_control_active", "child_lock",
+                        "ventilation_level", "ventilation_intensive_level",
                     ):
                         data[f"{alias}_{field}"] = row.get(field, "")
 
