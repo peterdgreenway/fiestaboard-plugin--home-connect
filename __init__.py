@@ -1607,6 +1607,15 @@ class HomeConnectPlugin(PluginBase):
             logger.warning("status %s: %s", ha_id, e)
             return []
 
+    def _appliance_settings(self, token: str, ha_id: str) -> List[Dict[str, Any]]:
+        """Read settings for supported cooktops (power, child lock, ventilation)."""
+        try:
+            data = self._api_get(f"/api/homeappliances/{ha_id}/settings", token)
+            return list((data.get("data") or {}).get("settings") or [])
+        except Exception as e:
+            logger.debug("settings %s: %s", ha_id, e)
+            return []
+
     def _operation_looks_active(self, status_items: List[Dict[str, Any]]) -> bool:
         for it in status_items or []:
             key = str(it.get("key") or "")
@@ -1971,12 +1980,15 @@ class HomeConnectPlugin(PluginBase):
                 if connected:
                     online += 1
                 status_items = self._appliance_status(token, ha_id) if ha_id else []
+                type_raw = str(app.get("type") or "")
+                is_cooktop = "cooktop" in type_raw.lower() or "hob" in type_raw.lower() or "induction" in name.lower()
+                settings_items = self._appliance_settings(token, ha_id) if ha_id and is_cooktop else []
                 time_items = (
                     self._appliance_time_items(token, ha_id, status_items)
                     if ha_id
                     else list(status_items)
                 )
-                hob_fields = extract_hob_monitoring_fields(status_items + time_items)
+                hob_fields = extract_hob_monitoring_fields(status_items + time_items + settings_items)
                 programme = _PROGRAM_CACHE.get(ha_id) or {}
                 programme_key = str(programme.get("key") or "")
                 active_programme = str(programme.get("name") or "")
@@ -1985,7 +1997,6 @@ class HomeConnectPlugin(PluginBase):
                 primary, detail = self._pick_status_summary(status_items)
                 if not connected:
                     primary = "offline"
-                type_raw = str(app.get("type") or "")
                 # Prefer Home Connect type enum for coding (Microwave, Oven, …)
                 code = appliance_type_code(name, type_raw)
                 short_name = abridge_status(name, 13)
