@@ -92,7 +92,22 @@ def test_demo_exposes_new_read_only_attributes():
     p = mod.HomeConnectPlugin({})
     p.config = {"demo_mode": True}
     result = p.fetch_data()
-    assert result.data["plugin_version"] == "2.7.2"
+    assert result.data["plugin_version"] == "2.7.3"
     assert result.data["release_date"] == "Mon, 28-Dec-2026"
     assert "active_programme" in result.data
     assert "appliance_1_completion_time" in result.data
+    assert "appliance_1_remaining_duration_display" in result.data
+    assert "appliance_1_completion_time_display" in result.data
+
+
+def test_format_remaining_duration_display():
+    assert mod.format_remaining_duration(65) == "2m"
+    assert mod.format_remaining_duration(3600) == "1h 00m"
+    assert mod.format_remaining_duration(5100) == "1h 25m"
+    assert mod.format_remaining_duration(None) == ""
+
+
+def test_appliance_flat_aliases():
+    assert mod.appliance_flat_alias("NEFF Main Oven", "Oven") == "main_oven"
+    assert mod.appliance_flat_alias("NEFF Microwave & Oven", "Oven") == "microwave_oven"
+    assert mod.appliance_flat_alias("Siemens Washing Machine", "Washer") == "washing_machine"
