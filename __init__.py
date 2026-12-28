@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.plugins.base import PluginBase, PluginResult
@@ -52,6 +52,7 @@ _DISCOVERY_CACHE: Dict[str, Any] = {
     "fetched_at": 0.0,
     "appliances": None,  # list of appliance dicts from API
 }
+_PROGRAM_CACHE: Dict[str, Dict[str, str]] = {}  # active programme key/name by appliance id
 _API_BUDGET: Dict[str, Any] = {
     "day_key": "",  # YYYY-MM-DD UTC
     "count": 0,
@@ -183,6 +184,10 @@ def _load_persistent_state() -> None:
         except (TypeError, ValueError):
             _DISCOVERY_CACHE["fetched_at"] = 0.0
 
+    pc = state.get("program_cache") or {}
+    if isinstance(pc, dict):
+        _PROGRAM_CACHE.update({str(k): {"key": str((v or {}).get("key") or ""), "name": str((v or {}).get("name") or "")} for k, v in pc.items() if isinstance(v, dict)})
+
     data_c = state.get("data_cache") or {}
     if isinstance(data_c, dict) and data_c.get("data") is not None:
         _DATA_CACHE["data"] = data_c.get("data")
@@ -229,6 +234,7 @@ def _save_persistent_state() -> None:
             "fetched_at": float(_DATA_CACHE.get("fetched_at") or 0),
             "data": _DATA_CACHE.get("data"),
         },
+        "program_cache": _PROGRAM_CACHE,
     }
     try:
         tmp = path + ".tmp"
@@ -497,6 +503,37 @@ def extract_remaining_seconds(
     if mins is not None:
         return mins * 60
     return None
+
+
+def extract_programme_progress(items: Optional[list] = None) -> str:
+    """Return active programme progress as a percentage string, when available."""
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("key") or "").lower().endswith("programprogress"):
+            try:
+                value = float(item.get("value"))
+                return str(round(max(0.0, min(100.0, value)), 1)).rstrip("0").rstrip(".")
+            except (TypeError, ValueError):
+                display = str(item.get("displayvalue") or item.get("displayValue") or "")
+                match = re.search(r"\\d+(?:\\.\\d+)?", display)
+                if match:
+                    return match.group(0)
+    return ""
+
+
+def extract_completion_estimated(items: Optional[list] = None) -> str:
+    """Return YES/NO when Home Connect supplies its remaining-time estimate flag."""
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        if "remainingprogramtimeisestimated" not in str(item.get("key") or "").lower():
+            continue
+        value = item.get("value")
+        if isinstance(value, bool):
+            return "YES" if value else "NO"
+        return "YES" if str(value).strip().lower() in ("true", "1", "yes") else "NO"
+    return ""
 
 
 def format_appliance_summary_line(
@@ -1023,6 +1060,7 @@ class HomeConnectPlugin(PluginBase):
             headers={
                 "Content-Type": "application/x-www-form-urlencoded",
                 "User-Agent": UA,
+                **({"Accept-Language": accept_language} if accept_language else {}),
             },
         )
         try:
@@ -1384,7 +1422,7 @@ class HomeConnectPlugin(PluginBase):
         )
         _save_persistent_state()
 
-    def _api_get(self, path: str, token: str) -> Dict[str, Any]:
+    def _api_get(self, path: str, token: str, accept_language: str = "") -> Dict[str, Any]:
         if self._rate_limit_active():
             raise HomeConnectRateLimitError(
                 _RATE_LIMIT.get("last_429_message") or "rate limit suspension active",
@@ -1554,30 +1592,46 @@ class HomeConnectPlugin(PluginBase):
         ha_id: str,
         status_items: Optional[List[Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
-        """Attach active-program options only when needed for remaining time.
+        """Attach active-program data only when needed.
 
-        - Idle → status only (0 extra calls)
-        - Active but remaining already on status → no program calls
-        - Active and need remaining → 1× /programs/active (options embedded when present)
+        The friendly programme name/key is cached once per run and persisted across
+        plugin restarts. Existing active-options polling remains conditional on
+        status not already carrying remaining time, preserving live countdown data.
         """
         items: List[Dict[str, Any]] = []
         if status_items is None:
             status_items = self._appliance_status(token, ha_id)
         items.extend(status_items)
         if not self._operation_looks_active(status_items):
+            if _PROGRAM_CACHE.pop(ha_id, None) is not None:
+                _save_persistent_state()
             return items
-        if self._status_already_has_remaining(status_items):
+        needs_name = not bool((_PROGRAM_CACHE.get(ha_id) or {}).get("key"))
+        needs_time_options = not self._status_already_has_remaining(status_items)
+        if not needs_name and not needs_time_options:
             return items
         if self._budget_remaining() < 1:
             return items
         try:
-            data = self._api_get(f"/api/homeappliances/{ha_id}/programs/active", token)
+            data = self._api_get(
+                f"/api/homeappliances/{ha_id}/programs/active", token,
+                accept_language="en" if needs_name else "",
+            )
             prog = (data.get("data") or {}) if isinstance(data, dict) else {}
+            key = str(prog.get("key") or "")
             opts = prog.get("options") or []
             if isinstance(opts, list):
                 items.extend(opts)
-            # Do NOT call /programs/active/options separately — avoids double call;
-            # remaining time is almost always in active.options when present.
+            if needs_name and key:
+                name = str(prog.get("name") or "")
+                if not name and isinstance(opts, list):
+                    for option in opts:
+                        if isinstance(option, dict) and str(option.get("key") or "").endswith("ProgramName"):
+                            name = str(option.get("displayvalue") or option.get("displayValue") or option.get("value") or "")
+                            if name:
+                                break
+                _PROGRAM_CACHE[ha_id] = {"key": key, "name": name or key.rsplit(".", 1)[-1]}
+                _save_persistent_state()
         except Exception as e:
             logger.debug("active program %s: %s", ha_id, e)
         return items
@@ -1664,6 +1718,8 @@ class HomeConnectPlugin(PluginBase):
 
             meta = {
                 **self._auth_meta(),
+                "plugin_version": "2.7.2",
+                "release_date": "Mon, 28-Dec-2026",
                 "monitor_window_active": "YES" if in_window else "NO",
                 "monitor_start": start,
                 "monitor_end": end,
@@ -1835,6 +1891,11 @@ class HomeConnectPlugin(PluginBase):
                     if ha_id
                     else list(status_items)
                 )
+                programme = _PROGRAM_CACHE.get(ha_id) or {}
+                programme_key = str(programme.get("key") or "")
+                active_programme = str(programme.get("name") or "")
+                programme_progress = extract_programme_progress(time_items) or extract_programme_progress(status_items)
+                completion_estimated = extract_completion_estimated(time_items) or extract_completion_estimated(status_items)
                 primary, detail = self._pick_status_summary(status_items)
                 if not connected:
                     primary = "offline"
@@ -1868,6 +1929,7 @@ class HomeConnectPlugin(PluginBase):
                 if remaining_secs is None and remaining is not None:
                     remaining_secs = remaining * 60
 
+                completion_time = (datetime.now(timezone.utc) + timedelta(seconds=remaining_secs)).isoformat(timespec="seconds") if remaining_secs is not None and is_on else ""
                 summary_line = format_appliance_summary_line(code, is_on, remaining)
                 focus_block, fr1, fr2, fr3 = format_focus_note(
                     code, is_on, short_status, short_detail
@@ -1888,6 +1950,11 @@ class HomeConnectPlugin(PluginBase):
                         "is_on": "YES" if is_on else "NO",
                         "remaining_minutes": str(remaining) if remaining is not None else "",
                         "remaining_seconds": str(remaining_secs) if remaining_secs is not None else "",
+                        "active_programme": active_programme,
+                        "programme_key": programme_key,
+                        "programme_progress": programme_progress,
+                        "completion_time": completion_time,
+                        "completion_estimated": completion_estimated,
                         "status": short_status[:15],
                         "status_full": primary[:80],
                         "detail": short_detail[:15],
@@ -1923,6 +1990,11 @@ class HomeConnectPlugin(PluginBase):
                     "is_on": p0.get("is_on", ""),
                     "remaining_minutes": p0.get("remaining_minutes", ""),
                     "remaining_seconds": p0.get("remaining_seconds", ""),
+                    "active_programme": p0.get("active_programme", ""),
+                    "programme_key": p0.get("programme_key", ""),
+                    "programme_progress": p0.get("programme_progress", ""),
+                    "completion_time": p0.get("completion_time", ""),
+                    "completion_estimated": p0.get("completion_estimated", ""),
                     "summary_line": p0.get("summary_line", ""),
                     "board_summary": board_summary[:200],
                     "status_indicator": p0.get("status_indicator", ""),
@@ -2032,6 +2104,11 @@ class HomeConnectPlugin(PluginBase):
                 data[f"appliance_{i+1}_is_on"] = a.get("is_on", "")
                 data[f"appliance_{i+1}_remaining_minutes"] = a.get("remaining_minutes", "")
                 data[f"appliance_{i+1}_remaining_seconds"] = a.get("remaining_seconds", "")
+                data[f"appliance_{i+1}_active_programme"] = a.get("active_programme", "")
+                data[f"appliance_{i+1}_programme_key"] = a.get("programme_key", "")
+                data[f"appliance_{i+1}_programme_progress"] = a.get("programme_progress", "")
+                data[f"appliance_{i+1}_completion_time"] = a.get("completion_time", "")
+                data[f"appliance_{i+1}_completion_estimated"] = a.get("completion_estimated", "")
                 data[f"appliance_{i+1}_summary_line"] = a.get("summary_line", "")
                 data[f"appliance_{i+1}_note_block"] = a["note_block"]
                 data[f"appliance_{i+1}_note_row1"] = a["note_row1"]
@@ -2046,6 +2123,7 @@ class HomeConnectPlugin(PluginBase):
             else:
                 for suf in (
                     "name", "code", "status", "detail", "is_on", "remaining_minutes", "remaining_seconds",
+                    "active_programme", "programme_key", "programme_progress", "completion_time", "completion_estimated",
                     "summary_line", "note_block", "note_row1", "note_row2", "note_row3",
                     "focus_note_block", "connected",
                     "status_indicator", "status_indicator_name",
@@ -2079,6 +2157,11 @@ class HomeConnectPlugin(PluginBase):
                     "is_on": "YES" if is_on else "NO",
                     "remaining_minutes": str(mins) if mins is not None else "",
                     "remaining_seconds": str(mins * 60) if mins is not None else "",
+                    "active_programme": "",
+                    "programme_key": "",
+                    "programme_progress": "",
+                    "completion_time": "",
+                    "completion_estimated": "",
                     "status": st,
                     "status_full": st,
                     "detail": det,
@@ -2108,6 +2191,11 @@ class HomeConnectPlugin(PluginBase):
             "is_on": rows[0].get("is_on", ""),
             "remaining_minutes": rows[0].get("remaining_minutes", ""),
             "remaining_seconds": rows[0].get("remaining_seconds", ""),
+            "active_programme": rows[0].get("active_programme", ""),
+            "programme_key": rows[0].get("programme_key", ""),
+            "programme_progress": rows[0].get("programme_progress", ""),
+            "completion_time": rows[0].get("completion_time", ""),
+            "completion_estimated": rows[0].get("completion_estimated", ""),
             "summary_line": rows[0].get("summary_line", ""),
             "board_summary": " | ".join(summaries)[:200],
             "status_indicator": rows[0].get("status_indicator", ""),
