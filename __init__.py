@@ -536,6 +536,41 @@ def extract_completion_estimated(items: Optional[list] = None) -> str:
     return ""
 
 
+def format_remaining_duration(seconds: Optional[int]) -> str:
+    """Format raw seconds as a compact, ready-to-display duration."""
+    if seconds is None:
+        return ""
+    total_minutes = max(0, (int(seconds) + 59) // 60)
+    hours, minutes = divmod(total_minutes, 60)
+    if hours:
+        return f"{hours}h {minutes:02d}m"
+    return f"{minutes}m"
+
+
+def format_completion_time_display(seconds: Optional[int], is_on: bool) -> str:
+    """Format estimated finish as local Europe/London clock time."""
+    if seconds is None or not is_on:
+        return ""
+    try:
+        from zoneinfo import ZoneInfo
+        now = datetime.now(ZoneInfo("Europe/London"))
+    except Exception:
+        now = datetime.now(timezone.utc)
+    return (now + timedelta(seconds=max(0, int(seconds)))).strftime("%H:%M")
+
+
+def appliance_flat_alias(name: str, appliance_type: str = "") -> str:
+    """Stable semantic aliases for common appliances, independent of discovery order."""
+    value = f"{name or ''} {appliance_type or ''}".lower()
+    if "microwave" in value:
+        return "microwave_oven"
+    if "washing machine" in value or "washer" in value:
+        return "washing_machine"
+    if "main oven" in value or ("oven" in value and "microwave" not in value):
+        return "main_oven"
+    return ""
+
+
 def format_appliance_summary_line(
     code: str,
     is_on: bool,
@@ -1693,7 +1728,7 @@ class HomeConnectPlugin(PluginBase):
         else:
             hint = "Using token priority refresh > id > access"
         return {
-            "plugin_version": "2.7.2",
+            "plugin_version": "2.7.3",
             "release_date": "Mon, 28-Dec-2026",
             "oauth_flow": "authorization_code",
             "auth_status": status,
@@ -1934,6 +1969,14 @@ class HomeConnectPlugin(PluginBase):
                     remaining_secs = remaining * 60
 
                 completion_time = (datetime.now(timezone.utc) + timedelta(seconds=remaining_secs)).isoformat(timespec="seconds") if remaining_secs is not None and is_on else ""
+                remaining_duration_display = format_remaining_duration(remaining_secs) if is_on else ""
+                completion_time_display = format_completion_time_display(remaining_secs, is_on)
+                programme_progress_display = f"{programme_progress}%" if programme_progress else ""
+                completion_estimate_label = (
+                    "ESTIMATED" if completion_estimated == "YES"
+                    else "NOT ESTIMATED" if completion_estimated == "NO"
+                    else ""
+                )
                 summary_line = format_appliance_summary_line(code, is_on, remaining)
                 focus_block, fr1, fr2, fr3 = format_focus_note(
                     code, is_on, short_status, short_detail
@@ -1954,11 +1997,15 @@ class HomeConnectPlugin(PluginBase):
                         "is_on": "YES" if is_on else "NO",
                         "remaining_minutes": str(remaining) if remaining is not None else "",
                         "remaining_seconds": str(remaining_secs) if remaining_secs is not None else "",
+                        "remaining_duration_display": remaining_duration_display,
                         "active_programme": active_programme,
                         "programme_key": programme_key,
                         "programme_progress": programme_progress,
+                        "programme_progress_display": programme_progress_display,
                         "completion_time": completion_time,
+                        "completion_time_display": completion_time_display,
                         "completion_estimated": completion_estimated,
+                        "completion_estimate_label": completion_estimate_label,
                         "status": short_status[:15],
                         "status_full": primary[:80],
                         "detail": short_detail[:15],
@@ -1994,11 +2041,15 @@ class HomeConnectPlugin(PluginBase):
                     "is_on": p0.get("is_on", ""),
                     "remaining_minutes": p0.get("remaining_minutes", ""),
                     "remaining_seconds": p0.get("remaining_seconds", ""),
+                    "remaining_duration_display": p0.get("remaining_duration_display", ""),
                     "active_programme": p0.get("active_programme", ""),
                     "programme_key": p0.get("programme_key", ""),
                     "programme_progress": p0.get("programme_progress", ""),
+                    "programme_progress_display": p0.get("programme_progress_display", ""),
                     "completion_time": p0.get("completion_time", ""),
+                    "completion_time_display": p0.get("completion_time_display", ""),
                     "completion_estimated": p0.get("completion_estimated", ""),
+                    "completion_estimate_label": p0.get("completion_estimate_label", ""),
                     "summary_line": p0.get("summary_line", ""),
                     "board_summary": board_summary[:200],
                     "status_indicator": p0.get("status_indicator", ""),
@@ -2034,6 +2085,17 @@ class HomeConnectPlugin(PluginBase):
                     "refresh_mode": "FORCED" if force else "ACTIVE",
                     "last_updated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
                 }
+
+            for row in rows:
+                alias = appliance_flat_alias(row.get("name_full", ""), row.get("type", ""))
+                if alias:
+                    for field in (
+                        "active_programme", "programme_key", "programme_progress",
+                        "programme_progress_display", "remaining_minutes", "remaining_seconds",
+                        "remaining_duration_display", "completion_time", "completion_time_display",
+                        "completion_estimated", "completion_estimate_label", "status", "is_on",
+                    ):
+                        data[f"{alias}_{field}"] = row.get(field, "")
 
             data = self._empty_appliances(data, rows)
             data = _with_cache_flags(data, from_cache=False, stale=False)
@@ -2108,11 +2170,15 @@ class HomeConnectPlugin(PluginBase):
                 data[f"appliance_{i+1}_is_on"] = a.get("is_on", "")
                 data[f"appliance_{i+1}_remaining_minutes"] = a.get("remaining_minutes", "")
                 data[f"appliance_{i+1}_remaining_seconds"] = a.get("remaining_seconds", "")
+                data[f"appliance_{i+1}_remaining_duration_display"] = a.get("remaining_duration_display", "")
                 data[f"appliance_{i+1}_active_programme"] = a.get("active_programme", "")
                 data[f"appliance_{i+1}_programme_key"] = a.get("programme_key", "")
                 data[f"appliance_{i+1}_programme_progress"] = a.get("programme_progress", "")
+                data[f"appliance_{i+1}_programme_progress_display"] = a.get("programme_progress_display", "")
                 data[f"appliance_{i+1}_completion_time"] = a.get("completion_time", "")
+                data[f"appliance_{i+1}_completion_time_display"] = a.get("completion_time_display", "")
                 data[f"appliance_{i+1}_completion_estimated"] = a.get("completion_estimated", "")
+                data[f"appliance_{i+1}_completion_estimate_label"] = a.get("completion_estimate_label", "")
                 data[f"appliance_{i+1}_summary_line"] = a.get("summary_line", "")
                 data[f"appliance_{i+1}_note_block"] = a["note_block"]
                 data[f"appliance_{i+1}_note_row1"] = a["note_row1"]
@@ -2127,8 +2193,9 @@ class HomeConnectPlugin(PluginBase):
             else:
                 for suf in (
                     "name", "code", "status", "detail", "is_on", "remaining_minutes", "remaining_seconds",
-                    "active_programme", "programme_key", "programme_progress", "completion_time", "completion_estimated",
-                    "summary_line", "note_block", "note_row1", "note_row2", "note_row3",
+                    "active_programme", "programme_key", "programme_progress", "programme_progress_display",
+                    "remaining_duration_display", "completion_time", "completion_time_display",
+                    "completion_estimated", "completion_estimate_label", "summary_line", "note_block", "note_row1", "note_row2", "note_row3",
                     "focus_note_block", "connected",
                     "status_indicator", "status_indicator_name",
                     "status_indicator_label", "status_indicator_pair",
@@ -2161,11 +2228,15 @@ class HomeConnectPlugin(PluginBase):
                     "is_on": "YES" if is_on else "NO",
                     "remaining_minutes": str(mins) if mins is not None else "",
                     "remaining_seconds": str(mins * 60) if mins is not None else "",
+                    "remaining_duration_display": format_remaining_duration(mins * 60) if mins is not None else "",
                     "active_programme": "",
                     "programme_key": "",
                     "programme_progress": "",
+                    "programme_progress_display": "",
                     "completion_time": "",
+                    "completion_time_display": "",
                     "completion_estimated": "",
+                    "completion_estimate_label": "",
                     "status": st,
                     "status_full": st,
                     "detail": det,
@@ -2195,11 +2266,15 @@ class HomeConnectPlugin(PluginBase):
             "is_on": rows[0].get("is_on", ""),
             "remaining_minutes": rows[0].get("remaining_minutes", ""),
             "remaining_seconds": rows[0].get("remaining_seconds", ""),
+            "remaining_duration_display": rows[0].get("remaining_duration_display", ""),
             "active_programme": rows[0].get("active_programme", ""),
             "programme_key": rows[0].get("programme_key", ""),
             "programme_progress": rows[0].get("programme_progress", ""),
+            "programme_progress_display": rows[0].get("programme_progress_display", ""),
             "completion_time": rows[0].get("completion_time", ""),
+            "completion_time_display": rows[0].get("completion_time_display", ""),
             "completion_estimated": rows[0].get("completion_estimated", ""),
+            "completion_estimate_label": rows[0].get("completion_estimate_label", ""),
             "summary_line": rows[0].get("summary_line", ""),
             "board_summary": " | ".join(summaries)[:200],
             "status_indicator": rows[0].get("status_indicator", ""),
