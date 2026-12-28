@@ -516,7 +516,7 @@ def extract_programme_progress(items: Optional[list] = None) -> str:
                 return str(round(max(0.0, min(100.0, value)), 1)).rstrip("0").rstrip(".")
             except (TypeError, ValueError):
                 display = str(item.get("displayvalue") or item.get("displayValue") or "")
-                match = re.search(r"\\d+(?:\\.\\d+)?", display)
+                match = re.search(r"\d+(?:\.\d+)?", display)
                 if match:
                     return match.group(0)
     return ""
