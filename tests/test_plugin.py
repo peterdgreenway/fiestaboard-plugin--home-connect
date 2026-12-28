@@ -92,7 +92,7 @@ def test_demo_exposes_new_read_only_attributes():
     p = mod.HomeConnectPlugin({})
     p.config = {"demo_mode": True}
     result = p.fetch_data()
-    assert result.data["plugin_version"] == "2.7.3"
+    assert result.data["plugin_version"] == "2.7.4"
     assert result.data["release_date"] == "Mon, 28-Dec-2026"
     assert "active_programme" in result.data
     assert "appliance_1_completion_time" in result.data
