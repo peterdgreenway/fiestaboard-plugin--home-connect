@@ -1,8 +1,8 @@
 {
   "id": "home_connect",
   "name": "Home Connect",
-  "version": "2.7.3",
-  "description": "Home Connect: per-appliance flat programme, remaining-duration, progress and local estimated-finish display attributes; cached active programme names; 5-min poll and protected API budget.",
+  "version": "2.7.4",
+  "description": "Home Connect: flat appliance programme, progress and completion attributes plus read-only induction hob monitoring; 5-min poll and protected API budget.",
   "author": "peterdgreenway",
   "icon": "home",
   "category": "data",
@@ -401,7 +401,15 @@
       "washing_machine_completion_estimated",
       "washing_machine_completion_estimate_label",
       "washing_machine_status",
-      "washing_machine_is_on"
+      "washing_machine_is_on",
+      "induction_hob_power_state",
+      "induction_hob_operation_state",
+      "induction_hob_remote_control_active",
+      "induction_hob_remote_start_allowed",
+      "induction_hob_local_control_active",
+      "induction_hob_child_lock",
+      "induction_hob_ventilation_level",
+      "induction_hob_ventilation_intensive_level"
     ],
     "arrays": {
       "appliances": {
