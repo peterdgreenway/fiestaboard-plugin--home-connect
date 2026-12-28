@@ -1,8 +1,8 @@
 {
   "id": "home_connect",
   "name": "Home Connect",
-  "version": "2.7.1",
-  "description": "Home Connect: 5-min poll, discovery cache 6h, programme calls only when needed, hard 900 API calls/day budget, last-good data on 429.",
+  "version": "2.7.2",
+  "description": "Home Connect: cached active programme name, progress and estimated completion; 5-min poll, 6h discovery cache, hard 900 API calls/day budget, last-good data on 429.",
   "author": "peterdgreenway",
   "icon": "home",
   "category": "data",
@@ -306,7 +306,39 @@
       "api_usage_indicator_name",
       "state_file",
       "token_expires_at",
-      "max_stale_cache_seconds"
+      "max_stale_cache_seconds",
+      "plugin_version",
+      "release_date",
+      "active_programme",
+      "programme_key",
+      "programme_progress",
+      "completion_time",
+      "completion_estimated",
+      "appliance_1_active_programme",
+      "appliance_1_programme_key",
+      "appliance_1_programme_progress",
+      "appliance_1_completion_time",
+      "appliance_1_completion_estimated",
+      "appliance_2_active_programme",
+      "appliance_2_programme_key",
+      "appliance_2_programme_progress",
+      "appliance_2_completion_time",
+      "appliance_2_completion_estimated",
+      "appliance_3_active_programme",
+      "appliance_3_programme_key",
+      "appliance_3_programme_progress",
+      "appliance_3_completion_time",
+      "appliance_3_completion_estimated",
+      "appliance_4_active_programme",
+      "appliance_4_programme_key",
+      "appliance_4_programme_progress",
+      "appliance_4_completion_time",
+      "appliance_4_completion_estimated",
+      "appliance_5_active_programme",
+      "appliance_5_programme_key",
+      "appliance_5_programme_progress",
+      "appliance_5_completion_time",
+      "appliance_5_completion_estimated"
     ],
     "arrays": {
       "appliances": {
@@ -334,7 +366,12 @@
           "remaining_minutes",
           "summary_line",
           "focus_note_block",
-          "remaining_seconds"
+          "remaining_seconds",
+          "active_programme",
+          "programme_key",
+          "programme_progress",
+          "completion_time",
+          "completion_estimated"
         ]
       }
     }
@@ -417,5 +454,6 @@
     "status_indicator_name": 8,
     "status_indicator_label": 8,
     "status_indicator_pair": 8
-  }
+  },
+  "release_date": "Mon, 28-Dec-2026"
 }
