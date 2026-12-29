@@ -41,4 +41,4 @@ The global monitoring window remains configurable and defaults to 07:30–23:45.
 
 ## Rollback
 
-The known-good v2.7.4 source is preserved on branch `rollback-v2.7.4-before-polling`, pointing to commit `4199e36a7cffddf5742e2ef363346a993472a213`. The new source is committed directly to `main`; it is not deployed by this commit.
+The known-good v2.7.4 source is preserved on branch `rollback-v2.7.4-before-polling`, pointing to commit `5e28b2d1df13c30159e63edd477ce64d2bffae43`. The new source is committed directly to `main`; it is not deployed by this commit.
