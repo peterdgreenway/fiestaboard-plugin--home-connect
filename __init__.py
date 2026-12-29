@@ -1234,12 +1234,12 @@ class HomeConnectPlugin(PluginBase):
             try:
                 skew = 120  # refresh a little early
                 if expires_in is not None:
-                    _TOKEN_CACHE["expires_at"] = time.time() + max(60, int(expires_in) - skew)
+                    # Store the real expiry; _get_token applies TOKEN_REFRESH_SKEW once.
+                    _TOKEN_CACHE["expires_at"] = time.time() + max(60, int(expires_in))
                 else:
-                    # Home Connect access tokens are typically 24h; be conservative
-                    _TOKEN_CACHE["expires_at"] = time.time() + (23 * 3600)
+                    _TOKEN_CACHE["expires_at"] = time.time() + (24 * 3600)
             except (TypeError, ValueError):
-                _TOKEN_CACHE["expires_at"] = time.time() + (23 * 3600)
+                _TOKEN_CACHE["expires_at"] = time.time() + (24 * 3600)
         if refresh:
             enc = encrypt_secret(refresh)
             self.config["stored_refresh_token"] = enc
@@ -1981,17 +1981,20 @@ class HomeConnectPlugin(PluginBase):
                     or now - float(poll_state.get("last_status_poll") or 0) >= status_interval
                 )
                 if status_due and self._budget_remaining() > 0:
+                    calls_before = int(_API_BUDGET.get("count") or 0)
                     fresh_status = self._appliance_status(token, ha_id)
-                    if fresh_status:
-                        poll_state["status_items"] = fresh_status
+                    request_succeeded = int(_API_BUDGET.get("count") or 0) > calls_before
+                    if request_succeeded:
                         poll_state["last_status_poll"] = now
-                        poll_state["active"] = self._operation_looks_active(fresh_status)
-                        if poll_state["active"]:
-                            poll_state["last_active_seen"] = now
-                        logger.info("Home Connect poll: %s status refreshed (active=%s)",
-                                    name, poll_state["active"])
+                        if fresh_status:
+                            poll_state["status_items"] = fresh_status
+                            poll_state["active"] = self._operation_looks_active(fresh_status)
+                            if poll_state["active"]:
+                                poll_state["last_active_seen"] = now
+                        logger.info("Home Connect poll: %s status request completed (active=%s, items=%s)",
+                                    name, poll_state.get("active"), len(fresh_status))
                     else:
-                        logger.debug("Home Connect poll: retaining last status for %s", name)
+                        logger.debug("Home Connect poll: status request failed; retaining last status for %s", name)
                 status_items = list(poll_state.get("status_items") or [])
                 active = bool(poll_state.get("active"))
                 settings_items = list(poll_state.get("settings_items") or [])
@@ -2001,11 +2004,13 @@ class HomeConnectPlugin(PluginBase):
                         >= self._cooktop_settings_interval()
                     )
                     if settings_due and self._budget_remaining() > 0:
+                        calls_before = int(_API_BUDGET.get("count") or 0)
                         fresh_settings = self._appliance_settings(token, ha_id)
-                        if fresh_settings:
-                            settings_items = fresh_settings
-                            poll_state["settings_items"] = fresh_settings
+                        if int(_API_BUDGET.get("count") or 0) > calls_before:
                             poll_state["last_settings_poll"] = now
+                            if fresh_settings:
+                                settings_items = fresh_settings
+                                poll_state["settings_items"] = fresh_settings
                 time_items = list(poll_state.get("time_items") or status_items)
                 if active and ha_id:
                     needs_program_data = (
