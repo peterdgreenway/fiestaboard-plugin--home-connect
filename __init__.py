@@ -2014,7 +2014,12 @@ class HomeConnectPlugin(PluginBase):
                             poll_state["status_items"] = fresh_status
                             detected_active = self._operation_looks_active(fresh_status)
                             if is_cooktop:
-                                hob_power = extract_hob_monitoring_fields(fresh_status).get("power_state")
+                                hob_power = (
+                                    extract_hob_monitoring_fields(fresh_status).get("power_state")
+                                    or extract_hob_monitoring_fields(
+                                        poll_state.get("settings_items") or []
+                                    ).get("power_state")
+                                )
                                 if hob_power == "ON":
                                     detected_active = True
                                 elif hob_power == "OFF":
