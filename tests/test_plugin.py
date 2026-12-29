@@ -195,3 +195,18 @@ def test_credential_change_invalidates_token_and_appliance_cache(monkeypatch):
     assert mod._TOKEN_CACHE["access_token"] == ""
     assert mod._TOKEN_CACHE["expires_at"] == 0
     assert "old-appliance" not in mod._APPLIANCE_POLL_CACHE
+
+
+def test_oauth_refresh_is_blocked_when_local_daily_budget_is_exhausted(monkeypatch):
+    p = mod.HomeConnectPlugin({})
+    monkeypatch.setattr(p, "_budget_remaining", lambda: 0)
+    monkeypatch.setattr(p, "_suspend_for_429", lambda retry_after, message="": None)
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("network must not be called")),
+    )
+    try:
+        p._token_request({"grant_type": "refresh_token", "refresh_token": "test"})
+        assert False, "expected local budget guard"
+    except mod.HomeConnectRateLimitError as exc:
+        assert "daily API budget exhausted" in str(exc)
