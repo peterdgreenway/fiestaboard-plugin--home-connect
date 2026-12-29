@@ -2034,6 +2034,7 @@ class HomeConnectPlugin(PluginBase):
                                 poll_state["last_active_seen"] = now
                             elif hob_power == "OFF" and not self._operation_looks_active(status_items):
                                 poll_state["active"] = False
+                active = bool(poll_state.get("active"))
                 # Always prefer the latest status snapshot; merge only cached
                 # programme/options fields that are absent from that status response.
                 status_keys = {str(item.get("key") or "") for item in status_items}
