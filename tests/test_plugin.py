@@ -170,3 +170,28 @@ def test_valid_access_token_is_reused_without_refresh_exchange(monkeypatch):
     monkeypatch.setattr(p, "_token_request",
                         lambda body: (_ for _ in ()).throw(AssertionError("unexpected token exchange")))
     assert p._get_token() == "still-valid-access-token"
+
+
+def test_ordinary_save_keeps_valid_access_token(monkeypatch):
+    p = mod.HomeConnectPlugin({})
+    mod._TOKEN_CACHE["access_token"] = "cached-access"
+    mod._TOKEN_CACHE["expires_at"] = mod.time.time() + 3600
+    monkeypatch.setattr(mod, "_save_persistent_state", lambda: None)
+    config = {"fiestaboard_client_id": "same-client"}
+    p.on_config_change(dict(config), dict(config))
+    assert mod._TOKEN_CACHE["access_token"] == "cached-access"
+
+
+def test_credential_change_invalidates_token_and_appliance_cache(monkeypatch):
+    p = mod.HomeConnectPlugin({})
+    mod._TOKEN_CACHE["access_token"] = "old-account-access"
+    mod._TOKEN_CACHE["expires_at"] = mod.time.time() + 3600
+    mod._APPLIANCE_POLL_CACHE["old-appliance"] = {"status_items": [{"key": "old"}]}
+    monkeypatch.setattr(mod, "_save_persistent_state", lambda: None)
+    p.on_config_change(
+        {"fiestaboard_client_id": "old-client"},
+        {"fiestaboard_client_id": "new-client"},
+    )
+    assert mod._TOKEN_CACHE["access_token"] == ""
+    assert mod._TOKEN_CACHE["expires_at"] == 0
+    assert "old-appliance" not in mod._APPLIANCE_POLL_CACHE
