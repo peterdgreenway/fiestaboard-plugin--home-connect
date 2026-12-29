@@ -41,7 +41,9 @@ def test_id():
     assert mod.HomeConnectPlugin({}).plugin_id == "home_connect"
 
 
-def test_encrypt():
+def test_encrypt(monkeypatch):
+    from cryptography.fernet import Fernet
+    monkeypatch.setenv("HOME_CONNECT_FERNET_KEY", Fernet.generate_key().decode("ascii"))
     assert mod.decrypt_secret(mod.encrypt_secret("x")) == "x"
 
 
