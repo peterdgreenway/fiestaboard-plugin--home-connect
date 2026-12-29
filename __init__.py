@@ -1988,7 +1988,14 @@ class HomeConnectPlugin(PluginBase):
                         poll_state["last_status_poll"] = now
                         if fresh_status:
                             poll_state["status_items"] = fresh_status
-                            poll_state["active"] = self._operation_looks_active(fresh_status)
+                            detected_active = self._operation_looks_active(fresh_status)
+                            if is_cooktop:
+                                hob_power = extract_hob_monitoring_fields(fresh_status).get("power_state")
+                                if hob_power == "ON":
+                                    detected_active = True
+                                elif hob_power == "OFF":
+                                    detected_active = False
+                            poll_state["active"] = detected_active
                             if poll_state["active"]:
                                 poll_state["last_active_seen"] = now
                             else:
@@ -2021,6 +2028,12 @@ class HomeConnectPlugin(PluginBase):
                             if fresh_settings:
                                 settings_items = fresh_settings
                                 poll_state["settings_items"] = fresh_settings
+                            hob_power = extract_hob_monitoring_fields(settings_items).get("power_state")
+                            if hob_power == "ON":
+                                poll_state["active"] = True
+                                poll_state["last_active_seen"] = now
+                            elif hob_power == "OFF" and not self._operation_looks_active(status_items):
+                                poll_state["active"] = False
                 # Always prefer the latest status snapshot; merge only cached
                 # programme/options fields that are absent from that status response.
                 status_keys = {str(item.get("key") or "") for item in status_items}
