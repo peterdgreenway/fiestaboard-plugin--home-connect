@@ -1991,6 +1991,16 @@ class HomeConnectPlugin(PluginBase):
                             poll_state["active"] = self._operation_looks_active(fresh_status)
                             if poll_state["active"]:
                                 poll_state["last_active_seen"] = now
+                            else:
+                                has_operation_state = any(
+                                    "operationstate" in str(item.get("key") or "").lower()
+                                    for item in fresh_status
+                                )
+                                if has_operation_state:
+                                    if _PROGRAM_CACHE.pop(ha_id, None) is not None:
+                                        _save_persistent_state()
+                                    poll_state["time_items"] = fresh_status
+                                    poll_state["last_program_poll"] = 0
                         logger.info("Home Connect poll: %s status request completed (active=%s, items=%s)",
                                     name, poll_state.get("active"), len(fresh_status))
                     else:
@@ -2011,7 +2021,14 @@ class HomeConnectPlugin(PluginBase):
                             if fresh_settings:
                                 settings_items = fresh_settings
                                 poll_state["settings_items"] = fresh_settings
-                time_items = list(poll_state.get("time_items") or status_items)
+                # Always prefer the latest status snapshot; merge only cached
+                # programme/options fields that are absent from that status response.
+                status_keys = {str(item.get("key") or "") for item in status_items}
+                cached_options = [
+                    item for item in (poll_state.get("time_items") or [])
+                    if str(item.get("key") or "") not in status_keys
+                ]
+                time_items = list(status_items) + cached_options
                 if active and ha_id:
                     needs_program_data = (
                         not time_items or not self._status_already_has_remaining(status_items)
@@ -2029,8 +2046,7 @@ class HomeConnectPlugin(PluginBase):
                             poll_state["last_program_poll"] = now
                             time_items = fresh_time
                 else:
-                    # Keep last programme/options snapshot for stable output until next run.
-                    time_items = list(poll_state.get("time_items") or status_items)
+                    time_items = list(status_items)
                 _save_persistent_state()
                 hob_fields = extract_hob_monitoring_fields(status_items + time_items + settings_items)
                 programme = _PROGRAM_CACHE.get(ha_id) or {}
