@@ -983,6 +983,15 @@ class HomeConnectPlugin(PluginBase):
 
     def on_config_change(self, old_config: Dict[str, Any], new_config: Dict[str, Any]) -> None:
         try:
+            token_fields = (
+                "fiestaboard_client_id", "client_id", "fiestaboard_client_secret",
+                "client_secret", "refresh_token", "stored_refresh_token",
+                "access_token", "stored_access_token", "id_token",
+            )
+            token_inputs_changed = any(
+                (old_config.get(key) or "") != (new_config.get(key) or "")
+                for key in token_fields
+            )
             for key in (
                 "fiestaboard_client_secret",
                 "client_secret",
@@ -1006,6 +1015,20 @@ class HomeConnectPlugin(PluginBase):
                 logger.info("Home Connect: stored tokens cleared")
             self.config = dict(new_config)
             self.clear_cache()
+            if token_inputs_changed or not bool(new_config.get("clear_stored_tokens", False)):
+                # The clear-token action and credential changes must invalidate both
+                # memory and disk token caches, otherwise a previous account token
+                # could be resurrected after a container restart.
+                _TOKEN_CACHE["access_token"] = ""
+                _TOKEN_CACHE["expires_at"] = 0.0
+                if token_inputs_changed:
+                    _APPLIANCE_POLL_CACHE.clear()
+                    _DISCOVERY_CACHE["appliances"] = None
+                    _DISCOVERY_CACHE["fetched_at"] = 0.0
+                    _PROGRAM_CACHE.clear()
+                    _DATA_CACHE["data"] = None
+                    _DATA_CACHE["fetched_at"] = 0.0
+                _save_persistent_state()
         except Exception as e:
             logger.warning("on_config_change: %s", e)
 
