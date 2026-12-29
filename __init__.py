@@ -1147,6 +1147,12 @@ class HomeConnectPlugin(PluginBase):
         return auth_url + "?" + urllib.parse.urlencode(params)
 
     def _token_request(self, body: Dict[str, str]) -> Dict[str, Any]:
+        if self._budget_remaining() <= 0:
+            self._suspend_for_429(3600, "local daily API budget exhausted (900/day)")
+            raise HomeConnectRateLimitError(
+                "local daily API budget exhausted before OAuth token exchange",
+                retry_after=max(1, int(_RATE_LIMIT["suspended_until"] - time.time())),
+            )
         _, _, token_url = self._api_roots()
         grant = (body.get("grant_type") or "").strip() or "unknown"
         # Never log secrets: only presence + length of sensitive fields
