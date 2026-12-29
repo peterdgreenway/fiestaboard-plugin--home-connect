@@ -1,14 +1,14 @@
 {
   "id": "home_connect",
   "name": "Home Connect",
-  "version": "2.7.4",
-  "description": "Home Connect: flat appliance programme, progress and completion attributes plus read-only induction hob monitoring; 5-min poll and protected API budget.",
+  "version": "2.8.0",
+  "description": "Home Connect: adaptive priority-based appliance polling, access-token reuse, persistent last-known readings and protected daily API budget.",
   "author": "peterdgreenway",
   "icon": "home",
   "category": "data",
   "repository": "https://github.com/peterdgreenway/fiestaboard-plugin--home-connect",
   "documentation": "docs/SETUP.md",
-  "min_refresh_seconds": 60,
+  "min_refresh_seconds": 300,
   "teaser": "{66}{66} WASHER     ",
   "previews": [
     {
@@ -52,14 +52,14 @@
       "id_token": {
         "type": "string",
         "title": "id_token",
-        "description": "Priority 2. Used as Bearer if refresh_token is missing or fails. Encrypted on Save.",
+        "description": "OpenID identity token only; never used as the Home Connect API bearer token. Encrypted on Save.",
         "default": "",
         "ui:widget": "password"
       },
       "access_token": {
         "type": "string",
         "title": "access_token",
-        "description": "Priority 3. Direct API Bearer token if refresh_token and id_token are not used. Encrypted on Save.",
+        "description": "Used as the API bearer token when no refresh token is configured; automatically renewed when a refresh token is available. Encrypted on Save.",
         "default": "",
         "ui:widget": "password"
       },
@@ -290,6 +290,9 @@
       "api_warning",
       "rate_limit_suspended",
       "min_poll_seconds",
+      "adaptive_polling",
+      "polling_timezone",
+      "priority_order",
       "cache_age_seconds",
       "cache_fetched_at",
       "api_calls_today",
@@ -530,5 +533,5 @@
     "status_indicator_label": 8,
     "status_indicator_pair": 8
   },
-  "release_date": "Mon, 28-Dec-2026"
+  "release_date": "Tue, 29-Dec-2026"
 }
