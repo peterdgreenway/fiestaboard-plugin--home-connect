@@ -1,4 +1,4 @@
-# Home Connect adaptive polling (v2.8.0)
+# Home Connect adaptive polling (v2.8.1)
 
 ## Purpose
 
@@ -31,7 +31,7 @@ The hob remains monitored throughout the configured monitoring window. Its 16:00
 
 A still-valid access token is reused until its expiry safety margin is reached. Refresh exchanges are serialized so concurrent plugin invocations cannot all refresh the same token. The returned expiry is stored as the actual expiry; the safety margin is applied once when deciding whether to refresh.
 
-The plugin retains its conservative 900-request daily internal ceiling. Successful token endpoint exchanges and successful Home Connect API GETs both consume this internal budget. Appliance requests are considered in the user's priority order (dishwasher, washing machine, microwave, main oven, hob) when the budget is constrained. The external provider's rate-limit response remains authoritative.
+The plugin retains its conservative 925-request daily internal ceiling. Successful token endpoint exchanges and successful Home Connect API GETs both consume this internal budget. Appliance requests are considered in the user's priority order (dishwasher, washing machine, microwave, main oven, hob) when the budget is constrained. The external provider's rate-limit response remains authoritative.
 
 ## State and compatibility
 
