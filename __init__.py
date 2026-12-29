@@ -1977,7 +1977,7 @@ class HomeConnectPlugin(PluginBase):
                 was_active = bool(poll_state.get("active"))
                 status_interval = self._idle_poll_interval(name, type_raw, was_active)
                 status_due = bool(ha_id) and (
-                    force or not poll_state.get("status_items")
+                    force or not poll_state.get("last_status_poll")
                     or now - float(poll_state.get("last_status_poll") or 0) >= status_interval
                 )
                 if status_due and self._budget_remaining() > 0:
@@ -2009,7 +2009,7 @@ class HomeConnectPlugin(PluginBase):
                 active = bool(poll_state.get("active"))
                 settings_items = list(poll_state.get("settings_items") or [])
                 if ha_id and is_cooktop:
-                    settings_due = force or not settings_items or (
+                    settings_due = force or not poll_state.get("last_settings_poll") or (
                         now - float(poll_state.get("last_settings_poll") or 0)
                         >= self._cooktop_settings_interval()
                     )
@@ -2047,7 +2047,6 @@ class HomeConnectPlugin(PluginBase):
                             time_items = fresh_time
                 else:
                     time_items = list(status_items)
-                _save_persistent_state()
                 hob_fields = extract_hob_monitoring_fields(status_items + time_items + settings_items)
                 programme = _PROGRAM_CACHE.get(ha_id) or {}
                 programme_key = str(programme.get("key") or "")
@@ -2146,6 +2145,7 @@ class HomeConnectPlugin(PluginBase):
                     }
                 )
 
+            _save_persistent_state()
             if rows:
                 # API calls were priority-ordered; retain the original display order.
                 rows.sort(key=lambda row: int(row.get("index") or 0))
