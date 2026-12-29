@@ -63,7 +63,7 @@ _API_BUDGET: Dict[str, Any] = {
 }
 MIN_POLL_SECONDS = 300  # max full status poll once per 5 minutes
 DISCOVERY_TTL_SECONDS = 6 * 3600  # re-list appliances at most every 6 hours
-DAILY_API_BUDGET = 900  # hard stop before Home Connect's ~1000/day
+DAILY_API_BUDGET = 925  # safety ceiling below Home Connect's 1000/day
 MAX_STALE_CACHE_SECONDS = 6 * 3600  # do not serve appliance cache older than 6 hours
 HTTP_RETRY_STATUS = (500, 502, 503, 504)
 HTTP_RETRY_MAX = 3
@@ -1148,7 +1148,7 @@ class HomeConnectPlugin(PluginBase):
 
     def _token_request(self, body: Dict[str, str]) -> Dict[str, Any]:
         if self._budget_remaining() <= 0:
-            self._suspend_for_429(3600, "local daily API budget exhausted (900/day)")
+            self._suspend_for_429(3600, "local daily API budget exhausted (925/day)")
             raise HomeConnectRateLimitError(
                 "local daily API budget exhausted before OAuth token exchange",
                 retry_after=max(1, int(_RATE_LIMIT["suspended_until"] - time.time())),
@@ -1494,7 +1494,7 @@ class HomeConnectPlugin(PluginBase):
             )
         if self._budget_remaining() <= 0:
             # Suspend until next UTC midnight
-            self._suspend_for_429(3600, "local daily API budget exhausted (900/day)")
+            self._suspend_for_429(3600, "local daily API budget exhausted (925/day)")
             raise HomeConnectRateLimitError(
                 "local daily API budget exhausted",
                 retry_after=max(1, int(_RATE_LIMIT["suspended_until"] - time.time())),
@@ -1791,7 +1791,7 @@ class HomeConnectPlugin(PluginBase):
         else:
             hint = "Using token priority refresh > id > access"
         return {
-            "plugin_version": "2.8.0",
+            "plugin_version": "2.8.1",
             "release_date": "Tue, 29-Dec-2026",
             "oauth_flow": "authorization_code",
             "auth_status": status,
