@@ -92,8 +92,10 @@ def test_demo_exposes_new_read_only_attributes():
     p = mod.HomeConnectPlugin({})
     p.config = {"demo_mode": True}
     result = p.fetch_data()
-    assert result.data["plugin_version"] == "2.7.4"
-    assert result.data["release_date"] == "Mon, 28-Dec-2026"
+    assert result.data["plugin_version"] == "2.8.0"
+    assert result.data["release_date"] == "Tue, 29-Dec-2026"
+    assert result.data["adaptive_polling"] == "YES"
+    assert result.data["polling_timezone"] == "Europe/London"
     assert "active_programme" in result.data
     assert "appliance_1_completion_time" in result.data
     assert "appliance_1_remaining_duration_display" in result.data
@@ -128,3 +130,41 @@ def test_induction_hob_alias_and_monitoring_fields():
     assert fields["ventilation_intensive_level"] == "INTENSIVE 1"
     assert fields["remote_control_active"] == "YES"
     assert fields["child_lock"] == ""
+
+
+def test_adaptive_poll_intervals_preserve_appliance_priority():
+    p = mod.HomeConnectPlugin({})
+    p.config = {}
+    assert p._idle_poll_interval("Dishwasher", "Dishwasher", False) == 15 * 60
+    assert p._idle_poll_interval("Washing Machine", "Washer", False) in (15 * 60, 30 * 60)
+    assert p._idle_poll_interval("Microwave Oven", "Microwave", False) == 10 * 60
+    assert p._idle_poll_interval("Main Oven", "Oven", False) == 4 * 60 * 60
+    assert p._idle_poll_interval("Induction Hob", "Cooktop", False) in (20 * 60, 60 * 60)
+    assert p._idle_poll_interval("Dishwasher", "Dishwasher", True) == 300
+
+
+def test_monitoring_window_and_refresh_floor_are_unchanged():
+    p = mod.HomeConnectPlugin({})
+    assert p.validate_config({"refresh_seconds": 300, "monitor_start": "07:30",
+                              "monitor_end": "23:45"}) == []
+    assert any("refresh_seconds" in error for error in
+               p.validate_config({"refresh_seconds": 60}))
+
+
+def test_valid_access_token_is_reused_without_refresh_exchange(monkeypatch):
+    p = mod.HomeConnectPlugin({})
+    p.config = {"fiestaboard_client_id": "test-client"}
+    p._prepare_credentials = lambda: {
+        "refresh_token": "refresh-token",
+        "stored_refresh_token": "",
+        "access_token": "",
+        "stored_access_token": "",
+        "fiestaboard_client_secret": "",
+        "client_secret": "",
+        "id_token": "",
+    }
+    mod._TOKEN_CACHE["access_token"] = "still-valid-access-token"
+    mod._TOKEN_CACHE["expires_at"] = mod.time.time() + 3600
+    monkeypatch.setattr(p, "_token_request",
+                        lambda body: (_ for _ in ()).throw(AssertionError("unexpected token exchange")))
+    assert p._get_token() == "still-valid-access-token"
