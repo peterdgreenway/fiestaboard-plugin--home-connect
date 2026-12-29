@@ -20,11 +20,13 @@ import logging
 import os
 import re
 import time
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 from src.plugins.base import PluginBase, PluginResult
 
@@ -53,6 +55,8 @@ _DISCOVERY_CACHE: Dict[str, Any] = {
     "appliances": None,  # list of appliance dicts from API
 }
 _PROGRAM_CACHE: Dict[str, Dict[str, str]] = {}  # active programme key/name by appliance id
+_APPLIANCE_POLL_CACHE: Dict[str, Dict[str, Any]] = {}  # durable per-appliance snapshots and schedules
+_TOKEN_LOCK = threading.Lock()  # prevent concurrent OAuth refresh exchanges
 _API_BUDGET: Dict[str, Any] = {
     "day_key": "",  # YYYY-MM-DD UTC
     "count": 0,
@@ -188,6 +192,10 @@ def _load_persistent_state() -> None:
     if isinstance(pc, dict):
         _PROGRAM_CACHE.update({str(k): {"key": str((v or {}).get("key") or ""), "name": str((v or {}).get("name") or "")} for k, v in pc.items() if isinstance(v, dict)})
 
+    poll_cache = state.get("appliance_poll_cache") or {}
+    if isinstance(poll_cache, dict):
+        _APPLIANCE_POLL_CACHE.update({str(k): v for k, v in poll_cache.items() if isinstance(v, dict)})
+
     data_c = state.get("data_cache") or {}
     if isinstance(data_c, dict) and data_c.get("data") is not None:
         _DATA_CACHE["data"] = data_c.get("data")
@@ -212,7 +220,7 @@ def _save_persistent_state() -> None:
     # Prefer encrypted token at rest
     access_store = encrypt_secret(access) if access and not str(access).startswith(("enc:", "obf:")) else access
     state = {
-        "version": 1,
+        "version": 2,
         "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "api_budget": {
             "day_key": _API_BUDGET.get("day_key") or "",
@@ -235,6 +243,7 @@ def _save_persistent_state() -> None:
             "data": _DATA_CACHE.get("data"),
         },
         "program_cache": _PROGRAM_CACHE,
+        "appliance_poll_cache": _APPLIANCE_POLL_CACHE,
     }
     try:
         tmp = path + ".tmp"
@@ -1308,130 +1317,75 @@ class HomeConnectPlugin(PluginBase):
         return ""
 
     def _get_token(self) -> str:
-        """Resolve API bearer token.
-
-        Priority:
-          1) refresh_token → exchange for a new access_token (required when present)
-          2) authorization code exchange (one-time setup)
-          3) non-expired cached / stored access_token
-        Never use id_token as a Bearer token for the Home Connect API.
-        If a refresh token exists and the refresh fails, raise a clear error —
-        do not silently fall back to an expired access token.
-        """
+        """Reuse a valid access token and serialize refreshes across plugin calls."""
         self._creds = self._prepare_credentials()
         _, fb_id, fb_secret = self._client_ids()
-
-        # --- Diagnostics: credential presence (never log values) ---
         refresh = self._token_from_config("refresh_token", "stored_refresh_token")
         stored_access = self._token_from_config("access_token", "stored_access_token")
         id_tok = self._token_from_config("id_token")
-        logger.info(
-            "Home Connect _get_token: refresh_token_present=%s refresh_token_len=%s "
-            "access_token_present=%s access_token_len=%s id_token_present=%s "
-            "client_id_present=%s client_secret_present=%s",
-            bool(refresh),
-            len(refresh or ""),
-            bool(stored_access),
-            len(stored_access or ""),
-            bool(id_tok),
-            bool(fb_id),
-            bool(fb_secret),
-        )
+        now = time.time()
 
-        # --- 1) refresh_token (user-entered or stored) ---
-        if refresh:
-            if not fb_id:
-                logger.warning(
-                    "Home Connect: refresh_token present but Client ID missing — "
-                    "cannot refresh"
-                )
-                raise RuntimeError(
-                    "Home Connect authentication failed: a refresh token is stored "
-                    "but Fiestaboard Client ID is missing. Set the Client ID "
-                    "(and Client Secret if required by your app) then retry."
-                )
-            body = {
-                "grant_type": "refresh_token",
-                "refresh_token": refresh,
-                "client_id": fb_id,
-            }
-            if fb_secret:
-                body["client_secret"] = fb_secret
-            try:
-                logger.info("Home Connect: attempting refresh_token exchange")
-                access = self._persist_tokens(self._token_request(body))
-                logger.info(
-                    "Home Connect: refresh succeeded; using new access_token "
-                    "(len=%s)",
-                    len(access),
-                )
-                return access
-            except HomeConnectRateLimitError:
-                # Preserve rate-limit handling for callers
-                raise
-            except Exception as e:
-                # Do NOT fall through to an expired access token or id_token.
-                logger.warning(
-                    "Home Connect: refresh_token exchange failed — not falling "
-                    "back to stored access/id token. error=%s",
-                    e,
-                )
-                raise RuntimeError(
-                    "Home Connect authentication failed: refresh token exchange "
-                    f"failed ({e}). Re-authorise via Get tokens via OAuth, or "
-                    "paste a new refresh token. Do not rely on the expired "
-                    "access token."
-                ) from e
+        # A successful OAuth response is reusable until the expiry safety margin.
+        # This check must precede refresh-token handling: the old implementation
+        # exchanged the refresh token on every 5-minute plugin invocation.
+        cached = str(_TOKEN_CACHE.get("access_token") or "").strip()
+        expires_at = float(_TOKEN_CACHE.get("expires_at") or 0)
+        if cached and expires_at > now + TOKEN_REFRESH_SKEW:
+            logger.debug("Home Connect: reusing access token; expires in %ss",
+                         int(expires_at - now))
+            return cached
 
-        # --- authorization code / Get tokens via OAuth button ---
         get_tokens = bool(self.config.get("get_oauth_tokens", False))
         exchange = bool(self.config.get("exchange_authorization_code", False))
         has_code = bool((self.config.get("authorization_code") or "").strip())
-        if (get_tokens or exchange) and has_code:
-            logger.info("Home Connect: exchanging authorization code")
-            return self._exchange_authorization_code()
-        if has_code and not refresh:
-            logger.info("Home Connect: exchanging authorization code (code present)")
+        if (get_tokens or exchange or has_code) and has_code:
+            logger.info("Home Connect: explicit authorization-code exchange requested")
             return self._exchange_authorization_code()
 
-        # --- 2) access_token only (never id_token as Bearer) ---
-        # Prefer in-memory cache if still valid
-        cached = (_TOKEN_CACHE.get("access_token") or "").strip()
-        exp = float(_TOKEN_CACHE.get("expires_at") or 0)
-        if cached and exp and time.time() < exp:
-            logger.info(
-                "Home Connect: using cached access_token (len=%s, expires_in≈%ss)",
-                len(cached),
-                int(exp - time.time()),
-            )
-            return cached
+        if refresh:
+            if not fb_id:
+                raise RuntimeError(
+                    "Home Connect authentication failed: refresh token is stored "
+                    "but Fiestaboard Client ID is missing."
+                )
+            with _TOKEN_LOCK:
+                # Another invocation may have refreshed while this one waited.
+                cached = str(_TOKEN_CACHE.get("access_token") or "").strip()
+                expires_at = float(_TOKEN_CACHE.get("expires_at") or 0)
+                now = time.time()
+                if cached and expires_at > now + TOKEN_REFRESH_SKEW:
+                    return cached
+                body = {"grant_type": "refresh_token", "refresh_token": refresh,
+                        "client_id": fb_id}
+                if fb_secret:
+                    body["client_secret"] = fb_secret
+                logger.info("Home Connect: access token expired/near expiry; refreshing once")
+                try:
+                    return self._persist_tokens(self._token_request(body))
+                except HomeConnectRateLimitError:
+                    raise
+                except Exception as e:
+                    logger.warning("Home Connect refresh failed: %s", e)
+                    raise RuntimeError(
+                        f"Home Connect authentication failed: refresh token exchange failed ({e})."
+                    ) from e
+
+        # Access-only configurations cannot renew; use their supplied access token.
         if stored_access:
-            logger.info(
-                "Home Connect: using stored access_token (len=%s) — "
-                "no refresh_token available to renew it",
-                len(stored_access),
-            )
+            logger.info("Home Connect: using configured access token (no refresh token)")
             return stored_access
-
         if id_tok:
-            # Explicitly refuse to use id_token as API Bearer (OpenID identity only)
-            logger.warning(
-                "Home Connect: id_token is present but will NOT be used as Bearer "
-                "(Home Connect API requires access_token). Re-authorise to obtain "
-                "access + refresh tokens."
-            )
-
+            logger.warning("Home Connect id_token is present but is not an API bearer token")
         auth_url = self.build_authorize_url()
-        if bool(self.config.get("get_oauth_tokens", False)):
+        if get_tokens:
             raise RuntimeError(
-                "Get tokens via OAuth: open authorize_url, log in, paste code into "
-                "Authorization code, then Save again with Get tokens ON. "
-                + (auth_url or "Set Fiestaboard Client ID first.")
+                "Get tokens via OAuth: open authorize_url, paste the returned code, "
+                "then Save again with Get tokens ON. " +
+                (auth_url or "Set Fiestaboard Client ID first.")
             )
         raise RuntimeError(
-            "Not authorized. Enter a refresh_token (preferred) or access_token, "
-            "or use Get tokens via OAuth. "
-            + (auth_url or "(set Client ID first)")
+            "Not authorized. Enter a refresh_token or use Get tokens via OAuth. " +
+            (auth_url or "(set Client ID first)")
         )
 
     def _cache_age_seconds(self) -> Optional[float]:
@@ -1730,6 +1684,30 @@ class HomeConnectPlugin(PluginBase):
             logger.debug("active program %s: %s", ha_id, e)
         return items
 
+    def _idle_poll_interval(self, name: str, type_raw: str, active: bool) -> int:
+        """Usage-weighted idle intervals; active appliances are checked each 300s cycle."""
+        if active:
+            return MIN_POLL_SECONDS
+        code = appliance_type_code(name, type_raw)
+        local_now = datetime.now(ZoneInfo("Europe/London"))
+        weekend = local_now.weekday() >= 5
+        if code == "DWASH":
+            return 15 * 60
+        if code == "WASHM":
+            return 15 * 60 if weekend else 30 * 60
+        if code == "MWOVN":
+            return 10 * 60
+        if code == "MOVEN":
+            return 4 * 60 * 60
+        if code == "INHOB":
+            # Peak weighting only; hob monitoring remains enabled all day.
+            return 20 * 60 if 16 <= local_now.hour < 20 else 60 * 60
+        return 30 * 60
+
+    def _cooktop_settings_interval(self) -> int:
+        local_now = datetime.now(ZoneInfo("Europe/London"))
+        return 20 * 60 if 16 <= local_now.hour < 20 else 60 * 60
+
     def _pick_status_summary(self, items: List[Dict[str, Any]]) -> Tuple[str, str]:
         by_key = {str(i.get("key") or ""): i for i in items}
         primary = detail = ""
@@ -1783,8 +1761,8 @@ class HomeConnectPlugin(PluginBase):
         else:
             hint = "Using token priority refresh > id > access"
         return {
-            "plugin_version": "2.7.4",
-            "release_date": "Mon, 28-Dec-2026",
+            "plugin_version": "2.8.0",
+            "release_date": "Tue, 29-Dec-2026",
             "oauth_flow": "authorization_code",
             "auth_status": status,
             "authorize_url": (auth_url or "")[:500],
@@ -1821,6 +1799,9 @@ class HomeConnectPlugin(PluginBase):
                 "refresh_seconds": str(refresh_seconds),
                 "suggested_refresh_seconds": str(refresh_seconds),
                 "min_poll_seconds": str(MIN_POLL_SECONDS),
+                "adaptive_polling": "YES",
+                "polling_timezone": "Europe/London",
+                "priority_order": "DISHWASHER,WASHER,MICROWAVE,OVEN,HOB",
                 "rate_limit_suspended": "YES" if self._rate_limit_active() else "NO",
                 "discovery_cache_age": str(
                     int(time.time() - float(_DISCOVERY_CACHE.get("fetched_at") or 0))
@@ -1973,21 +1954,79 @@ class HomeConnectPlugin(PluginBase):
 
             rows: List[Dict[str, str]] = []
             online = 0
-            for idx, app in enumerate(appliances):
+            # Spend the limited request budget on the user's appliance priority order.
+            priority_order = {"DWASH": 0, "WASHM": 1, "MWOVN": 2, "MOVEN": 3, "INHOB": 4}
+            indexed_apps = list(enumerate(appliances))
+            indexed_apps.sort(key=lambda pair: priority_order.get(
+                appliance_type_code(str(pair[1].get("name") or ""),
+                                    str(pair[1].get("type") or "")), 5))
+            for idx, app in indexed_apps:
                 ha_id = str(app.get("haId") or app.get("id") or "")
                 name = str(app.get("name") or app.get("type") or f"App{idx+1}")
+                type_raw = str(app.get("type") or "")
                 connected = bool(app.get("connected", True))
                 if connected:
                     online += 1
-                status_items = self._appliance_status(token, ha_id) if ha_id else []
-                type_raw = str(app.get("type") or "")
                 is_cooktop = "cooktop" in type_raw.lower() or "hob" in type_raw.lower() or "induction" in name.lower()
-                settings_items = self._appliance_settings(token, ha_id) if ha_id and is_cooktop else []
-                time_items = (
-                    self._appliance_time_items(token, ha_id, status_items)
-                    if ha_id
-                    else list(status_items)
+                now = time.time()
+                poll_state = _APPLIANCE_POLL_CACHE.setdefault(ha_id, {
+                    "status_items": [], "settings_items": [], "time_items": [],
+                    "last_status_poll": 0, "last_settings_poll": 0,
+                    "last_program_poll": 0, "active": False,
+                }) if ha_id else {}
+                was_active = bool(poll_state.get("active"))
+                status_interval = self._idle_poll_interval(name, type_raw, was_active)
+                status_due = bool(ha_id) and (
+                    force or not poll_state.get("status_items")
+                    or now - float(poll_state.get("last_status_poll") or 0) >= status_interval
                 )
+                if status_due and self._budget_remaining() > 0:
+                    fresh_status = self._appliance_status(token, ha_id)
+                    if fresh_status:
+                        poll_state["status_items"] = fresh_status
+                        poll_state["last_status_poll"] = now
+                        poll_state["active"] = self._operation_looks_active(fresh_status)
+                        if poll_state["active"]:
+                            poll_state["last_active_seen"] = now
+                        logger.info("Home Connect poll: %s status refreshed (active=%s)",
+                                    name, poll_state["active"])
+                    else:
+                        logger.debug("Home Connect poll: retaining last status for %s", name)
+                status_items = list(poll_state.get("status_items") or [])
+                active = bool(poll_state.get("active"))
+                settings_items = list(poll_state.get("settings_items") or [])
+                if ha_id and is_cooktop:
+                    settings_due = force or not settings_items or (
+                        now - float(poll_state.get("last_settings_poll") or 0)
+                        >= self._cooktop_settings_interval()
+                    )
+                    if settings_due and self._budget_remaining() > 0:
+                        fresh_settings = self._appliance_settings(token, ha_id)
+                        if fresh_settings:
+                            settings_items = fresh_settings
+                            poll_state["settings_items"] = fresh_settings
+                            poll_state["last_settings_poll"] = now
+                time_items = list(poll_state.get("time_items") or status_items)
+                if active and ha_id:
+                    needs_program_data = (
+                        not time_items or not self._status_already_has_remaining(status_items)
+                        or not (_PROGRAM_CACHE.get(ha_id) or {}).get("key")
+                    )
+                    program_due = force or (
+                        needs_program_data and
+                        now - float(poll_state.get("last_program_poll") or 0) >= 15 * 60
+                    )
+                    if program_due and self._budget_remaining() > 0:
+                        before_calls = int(_API_BUDGET.get("count") or 0)
+                        fresh_time = self._appliance_time_items(token, ha_id, status_items)
+                        if int(_API_BUDGET.get("count") or 0) > before_calls:
+                            poll_state["time_items"] = fresh_time
+                            poll_state["last_program_poll"] = now
+                            time_items = fresh_time
+                else:
+                    # Keep last programme/options snapshot for stable output until next run.
+                    time_items = list(poll_state.get("time_items") or status_items)
+                _save_persistent_state()
                 hob_fields = extract_hob_monitoring_fields(status_items + time_items + settings_items)
                 programme = _PROGRAM_CACHE.get(ha_id) or {}
                 programme_key = str(programme.get("key") or "")
@@ -2087,6 +2126,8 @@ class HomeConnectPlugin(PluginBase):
                 )
 
             if rows:
+                # API calls were priority-ordered; retain the original display order.
+                rows.sort(key=lambda row: int(row.get("index") or 0))
                 p0 = rows[0]
                 # Multi-appliance summary strip (one line per device, joined)
                 summaries = [r.get("summary_line") or "" for r in rows]
