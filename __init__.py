@@ -992,6 +992,7 @@ class HomeConnectPlugin(PluginBase):
                 (old_config.get(key) or "") != (new_config.get(key) or "")
                 for key in token_fields
             )
+            clear_requested = bool(new_config.get("clear_stored_tokens", False))
             for key in (
                 "fiestaboard_client_secret",
                 "client_secret",
@@ -1004,7 +1005,7 @@ class HomeConnectPlugin(PluginBase):
                 val = new_config.get(key)
                 if isinstance(val, str) and val and not val.startswith(("enc:", "obf:")):
                     new_config[key] = encrypt_secret(val)
-            if bool(new_config.get("clear_stored_tokens", False)):
+            if clear_requested:
                 new_config["stored_refresh_token"] = ""
                 new_config["stored_access_token"] = ""
                 new_config["refresh_token"] = ""
@@ -1015,7 +1016,7 @@ class HomeConnectPlugin(PluginBase):
                 logger.info("Home Connect: stored tokens cleared")
             self.config = dict(new_config)
             self.clear_cache()
-            if token_inputs_changed or not bool(new_config.get("clear_stored_tokens", False)):
+            if token_inputs_changed or clear_requested:
                 # The clear-token action and credential changes must invalidate both
                 # memory and disk token caches, otherwise a previous account token
                 # could be resurrected after a container restart.
