@@ -94,7 +94,7 @@ def test_demo_exposes_new_read_only_attributes():
     p = mod.HomeConnectPlugin({})
     p.config = {"demo_mode": True}
     result = p.fetch_data()
-    assert result.data["plugin_version"] == "2.8.0"
+    assert result.data["plugin_version"] == "2.8.1"
     assert result.data["release_date"] == "Tue, 29-Dec-2026"
     assert result.data["adaptive_polling"] == "YES"
     assert result.data["polling_timezone"] == "Europe/London"
@@ -195,6 +195,10 @@ def test_credential_change_invalidates_token_and_appliance_cache(monkeypatch):
     assert mod._TOKEN_CACHE["access_token"] == ""
     assert mod._TOKEN_CACHE["expires_at"] == 0
     assert "old-appliance" not in mod._APPLIANCE_POLL_CACHE
+
+
+def test_daily_api_budget_is_925():
+    assert p.DAILY_API_BUDGET == 925
 
 
 def test_oauth_refresh_is_blocked_when_local_daily_budget_is_exhausted(monkeypatch):
