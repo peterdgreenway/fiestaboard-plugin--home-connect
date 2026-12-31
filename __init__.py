@@ -1724,8 +1724,9 @@ class HomeConnectPlugin(PluginBase):
         """Attach active-program data only when needed.
 
         The friendly programme name/key is cached once per run and persisted across
-        plugin restarts. Existing active-options polling remains conditional on
-        status not already carrying remaining time, preserving live countdown data.
+        plugin restarts. Active-program options are fetched on the per-appliance
+        polling cadence even if status already includes remaining time, because
+        elapsed time, estimate flags and auto-counting deltas may exist only here.
         """
         items: List[Dict[str, Any]] = []
         if status_items is None:
@@ -1740,7 +1741,6 @@ class HomeConnectPlugin(PluginBase):
                 _save_persistent_state()
             return items
         needs_name = not bool((_PROGRAM_CACHE.get(ha_id) or {}).get("key"))
-        needs_time_options = not self._status_already_has_remaining(status_items)
         # Always retrieve active-program options when this poll is due. Status can
         # contain RemainingProgramTime while omitting ElapsedProgramTime, its
         # auto-counting delta, and the estimate flag.
