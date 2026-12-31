@@ -1756,6 +1756,38 @@ class HomeConnectPlugin(PluginBase):
             opts = prog.get("options") or []
             if isinstance(opts, list):
                 items.extend(opts)
+
+            # Temporary diagnostic: record only timing/progress option fields.
+            # Never log tokens, appliance IDs, or the complete API response.
+            diagnostic_terms = (
+                "elapsedprogramtime",
+                "remainingprogramtime",
+                "remainingprogramtimeisestimated",
+                "estimatedtotalprogramtime",
+                "programprogress",
+                "autocountingdeltapersecond",
+            )
+            diagnostic_options = []
+            if isinstance(opts, list):
+                for option in opts:
+                    if not isinstance(option, dict):
+                        continue
+                    option_key = str(option.get("key") or "")
+                    if any(term in option_key.lower() for term in diagnostic_terms):
+                        diagnostic_options.append({
+                            "key": option_key,
+                            "value": option.get("value"),
+                            "displayvalue": option.get("displayvalue") or option.get("displayValue"),
+                        })
+            logger.info(
+                "Home Connect active-programme diagnostic: response=success "
+                "options_type=%s option_count=%d programme_key_present=%s timing_options=%s",
+                type(opts).__name__,
+                len(opts) if isinstance(opts, list) else 0,
+                bool(key),
+                json.dumps(diagnostic_options, ensure_ascii=True, default=str)[:1600],
+            )
+
             if needs_name and key:
                 name = str(prog.get("name") or "")
                 if not name and isinstance(opts, list):
@@ -1767,7 +1799,10 @@ class HomeConnectPlugin(PluginBase):
                 _PROGRAM_CACHE[ha_id] = {"key": key, "name": name or key.rsplit(".", 1)[-1]}
                 _save_persistent_state()
         except Exception as e:
-            logger.debug("active program %s: %s", ha_id, e)
+            logger.warning(
+                "Home Connect active-programme diagnostic: response=error exception_type=%s",
+                type(e).__name__,
+            )
         return items
 
     def _idle_poll_interval(self, name: str, type_raw: str, active: bool) -> int:
