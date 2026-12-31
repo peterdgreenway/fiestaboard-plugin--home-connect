@@ -514,6 +514,42 @@ def extract_remaining_seconds(
     return None
 
 
+def extract_elapsed_seconds(items: Optional[list] = None) -> Optional[int]:
+    """Return genuine elapsed programme time from Home Connect status/options, in seconds."""
+    priority = ("elapsedprogramtime", "programelapsedtime", "elapsedtime", "elapsed")
+    found: List[Tuple[int, int]] = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("key") or "")
+        low = key.lower().replace(".", "").replace("_", "")
+        if "elapsed" not in low:
+            continue
+        value = item.get("value")
+        display = str(item.get("displayvalue") or item.get("displayValue") or "")
+        seconds: Optional[int] = None
+        try:
+            number = float(value)
+            if "minute" in low and "second" not in low:
+                seconds = int(number * 60 + 0.5)
+            elif "hour" in low and "second" not in low and "minute" not in low:
+                seconds = int(number * 3600 + 0.5)
+            else:
+                seconds = int(number + 0.5)
+        except (TypeError, ValueError):
+            minutes = _value_to_minutes(key, value, display)
+            if minutes is not None:
+                seconds = minutes * 60
+        if seconds is None or seconds < 0:
+            continue
+        rank = next((len(priority) - i for i, token in enumerate(priority) if token in low), 0)
+        found.append((rank, seconds))
+    if not found:
+        return None
+    found.sort(key=lambda pair: pair[0], reverse=True)
+    return found[0][1]
+
+
 def extract_programme_progress(items: Optional[list] = None) -> str:
     """Return active programme progress as a percentage string, when available."""
     for item in items or []:
@@ -615,6 +651,8 @@ def extract_hob_monitoring_fields(items: Optional[list] = None) -> Dict[str, str
 def appliance_flat_alias(name: str, appliance_type: str = "") -> str:
     """Stable semantic aliases for common appliances, independent of discovery order."""
     value = f"{name or ''} {appliance_type or ''}".lower()
+    if "dishwasher" in value:
+        return "dishwasher"
     if "microwave" in value:
         return "microwave_oven"
     if "washing machine" in value or "washer" in value:
@@ -2135,6 +2173,10 @@ class HomeConnectPlugin(PluginBase):
                     remaining_secs = extract_remaining_seconds(status_items, blob)
                 if remaining_secs is None and remaining is not None:
                     remaining_secs = remaining * 60
+                elapsed_secs = extract_elapsed_seconds(time_items)
+                if elapsed_secs is None:
+                    elapsed_secs = extract_elapsed_seconds(status_items)
+                elapsed_duration_display = format_remaining_duration(elapsed_secs) if elapsed_secs is not None else ""
 
                 completion_time = (datetime.now(timezone.utc) + timedelta(seconds=remaining_secs)).isoformat(timespec="seconds") if remaining_secs is not None and is_on else ""
                 remaining_duration_display = format_remaining_duration(remaining_secs) if is_on else ""
@@ -2166,6 +2208,8 @@ class HomeConnectPlugin(PluginBase):
                         "remaining_minutes": str(remaining) if remaining is not None else "",
                         "remaining_seconds": str(remaining_secs) if remaining_secs is not None else "",
                         "remaining_duration_display": remaining_duration_display,
+                        "elapsed_seconds": str(elapsed_secs) if elapsed_secs is not None else "",
+                        "elapsed_duration_display": elapsed_duration_display,
                         "active_programme": active_programme,
                         "programme_key": programme_key,
                         "programme_progress": programme_progress,
@@ -2264,7 +2308,8 @@ class HomeConnectPlugin(PluginBase):
                     for field in (
                         "active_programme", "programme_key", "programme_progress",
                         "programme_progress_display", "remaining_minutes", "remaining_seconds",
-                        "remaining_duration_display", "completion_time", "completion_time_display",
+                        "remaining_duration_display", "elapsed_seconds", "elapsed_duration_display",
+                        "completion_time", "completion_time_display",
                         "completion_estimated", "completion_estimate_label", "status", "is_on",
                         "power_state", "operation_state", "remote_control_active",
                         "remote_start_allowed", "local_control_active", "child_lock",
@@ -2346,6 +2391,8 @@ class HomeConnectPlugin(PluginBase):
                 data[f"appliance_{i+1}_remaining_minutes"] = a.get("remaining_minutes", "")
                 data[f"appliance_{i+1}_remaining_seconds"] = a.get("remaining_seconds", "")
                 data[f"appliance_{i+1}_remaining_duration_display"] = a.get("remaining_duration_display", "")
+                data[f"appliance_{i+1}_elapsed_seconds"] = a.get("elapsed_seconds", "")
+                data[f"appliance_{i+1}_elapsed_duration_display"] = a.get("elapsed_duration_display", "")
                 data[f"appliance_{i+1}_active_programme"] = a.get("active_programme", "")
                 data[f"appliance_{i+1}_programme_key"] = a.get("programme_key", "")
                 data[f"appliance_{i+1}_programme_progress"] = a.get("programme_progress", "")
@@ -2369,7 +2416,7 @@ class HomeConnectPlugin(PluginBase):
                 for suf in (
                     "name", "code", "status", "detail", "is_on", "remaining_minutes", "remaining_seconds",
                     "active_programme", "programme_key", "programme_progress", "programme_progress_display",
-                    "remaining_duration_display", "completion_time", "completion_time_display",
+                    "remaining_duration_display", "elapsed_seconds", "elapsed_duration_display", "completion_time", "completion_time_display",
                     "completion_estimated", "completion_estimate_label", "summary_line", "note_block", "note_row1", "note_row2", "note_row3",
                     "focus_note_block", "connected",
                     "status_indicator", "status_indicator_name",
@@ -2404,6 +2451,8 @@ class HomeConnectPlugin(PluginBase):
                     "remaining_minutes": str(mins) if mins is not None else "",
                     "remaining_seconds": str(mins * 60) if mins is not None else "",
                     "remaining_duration_display": format_remaining_duration(mins * 60) if mins is not None else "",
+                    "elapsed_seconds": "",
+                    "elapsed_duration_display": "",
                     "active_programme": "",
                     "programme_key": "",
                     "programme_progress": "",
