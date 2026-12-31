@@ -407,6 +407,20 @@ def _value_to_minutes(key: str, val: Any, disp: str = "") -> Optional[int]:
     return max(0, int(n + 0.999))
 
 
+def extract_option_number(items: Optional[list], option_key: str) -> Optional[float]:
+    """Read an exact Home Connect numeric option; companion delta keys are separate."""
+    for item in items or []:
+        if not isinstance(item, dict) or str(item.get("key") or "") != option_key:
+            continue
+        try:
+            value = float(item.get("value"))
+            if math.isfinite(value):
+                return value
+        except (TypeError, ValueError):
+            pass
+    return None
+
+
 def extract_remaining_minutes(
     items: Optional[list] = None,
     status_text: str = "",
@@ -427,6 +441,8 @@ def extract_remaining_minutes(
         key_l = key.lower().replace(".", "").replace("_", "")
         val = item.get("value")
         disp = str(item.get("displayvalue") or item.get("displayValue") or "")
+        if "autocountingdeltapersecond" in key.lower():
+            continue
         if not any(
             x in key.lower()
             for x in ("remaining", "finishin", "duration", "elapsed", "progress")
@@ -436,8 +452,8 @@ def extract_remaining_minutes(
         mins = _value_to_minutes(key, val, disp)
         if mins is None:
             continue
-        if "elapsed" in key.lower():
-            continue  # elapsed is not remaining
+        if "autocountingdeltapersecond" in key.lower() or "elapsed" in key.lower():
+            continue  # delta/elapsed are not remaining values
         pri = 0
         for i, pk in enumerate(priority_keys):
             if pk in key_l:
@@ -523,7 +539,7 @@ def extract_elapsed_seconds(items: Optional[list] = None) -> Optional[int]:
             continue
         key = str(item.get("key") or "")
         low = key.lower().replace(".", "").replace("_", "")
-        if "elapsed" not in low:
+        if "elapsed" not in low or "autocountingdeltapersecond" in low:
             continue
         value = item.get("value")
         display = str(item.get("displayvalue") or item.get("displayValue") or "")
@@ -1724,8 +1740,9 @@ class HomeConnectPlugin(PluginBase):
             return items
         needs_name = not bool((_PROGRAM_CACHE.get(ha_id) or {}).get("key"))
         needs_time_options = not self._status_already_has_remaining(status_items)
-        if not needs_name and not needs_time_options:
-            return items
+        # Always retrieve active-program options when this poll is due. Status can
+        # contain RemainingProgramTime while omitting ElapsedProgramTime, its
+        # auto-counting delta, and the estimate flag.
         if self._budget_remaining() < 1:
             return items
         try:
@@ -1829,8 +1846,8 @@ class HomeConnectPlugin(PluginBase):
         else:
             hint = "Using token priority refresh > id > access"
         return {
-            "plugin_version": "2.8.1",
-            "release_date": "Tue, 29-Dec-2026",
+            "plugin_version": "2.8.3",
+            "release_date": "31-Dec-2026",
             "oauth_flow": "authorization_code",
             "auth_status": status,
             "authorize_url": (auth_url or "")[:500],
@@ -2117,13 +2134,13 @@ class HomeConnectPlugin(PluginBase):
                 ]
                 time_items = list(status_items) + cached_options
                 if active and ha_id:
-                    needs_program_data = (
-                        not time_items or not self._status_already_has_remaining(status_items)
-                        or not (_PROGRAM_CACHE.get(ha_id) or {}).get("key")
-                    )
+                    # Active-program options contain elapsed/remaining time and
+                    # AutoCountingDeltaPerSecond companions. Refresh at the same
+                    # appliance cadence (capped at 15 minutes), even when status
+                    # already contains a remaining-time field.
+                    program_interval = max(5 * 60, min(status_interval, 15 * 60))
                     program_due = force or (
-                        needs_program_data and
-                        now - float(poll_state.get("last_program_poll") or 0) >= 15 * 60
+                        now - float(poll_state.get("last_program_poll") or 0) >= program_interval
                     )
                     if program_due and self._budget_remaining() > 0:
                         before_calls = int(_API_BUDGET.get("count") or 0)
@@ -2177,6 +2194,10 @@ class HomeConnectPlugin(PluginBase):
                 if elapsed_secs is None:
                     elapsed_secs = extract_elapsed_seconds(status_items)
                 elapsed_duration_display = format_remaining_duration(elapsed_secs) if elapsed_secs is not None else ""
+                elapsed_delta = extract_option_number(time_items, "BSH.Common.Option.ElapsedProgramTime.AutoCountingDeltaPerSecond")
+                remaining_delta = extract_option_number(time_items, "BSH.Common.Option.RemainingProgramTime.AutoCountingDeltaPerSecond")
+                progress_delta = extract_option_number(time_items, "BSH.Common.Option.ProgramProgress.AutoCountingDeltaPerSecond")
+                program_data_timestamp = float(poll_state.get("last_program_poll") or now)
 
                 completion_time = (datetime.now(timezone.utc) + timedelta(seconds=remaining_secs)).isoformat(timespec="seconds") if remaining_secs is not None and is_on else ""
                 remaining_duration_display = format_remaining_duration(remaining_secs) if is_on else ""
@@ -2210,6 +2231,10 @@ class HomeConnectPlugin(PluginBase):
                         "remaining_duration_display": remaining_duration_display,
                         "elapsed_seconds": str(elapsed_secs) if elapsed_secs is not None else "",
                         "elapsed_duration_display": elapsed_duration_display,
+                        "elapsed_delta_per_second": str(elapsed_delta) if elapsed_delta is not None else "",
+                        "remaining_delta_per_second": str(remaining_delta) if remaining_delta is not None else "",
+                        "progress_delta_per_second": str(progress_delta) if progress_delta is not None else "",
+                        "programme_data_timestamp": str(int(program_data_timestamp)),
                         "active_programme": active_programme,
                         "programme_key": programme_key,
                         "programme_progress": programme_progress,
@@ -2309,7 +2334,8 @@ class HomeConnectPlugin(PluginBase):
                         "active_programme", "programme_key", "programme_progress",
                         "programme_progress_display", "remaining_minutes", "remaining_seconds",
                         "remaining_duration_display", "elapsed_seconds", "elapsed_duration_display",
-                        "completion_time", "completion_time_display",
+                        "elapsed_delta_per_second", "remaining_delta_per_second", "progress_delta_per_second",
+                        "programme_data_timestamp", "completion_time", "completion_time_display",
                         "completion_estimated", "completion_estimate_label", "status", "is_on",
                         "power_state", "operation_state", "remote_control_active",
                         "remote_start_allowed", "local_control_active", "child_lock",
@@ -2393,7 +2419,11 @@ class HomeConnectPlugin(PluginBase):
                 data[f"appliance_{i+1}_remaining_duration_display"] = a.get("remaining_duration_display", "")
                 data[f"appliance_{i+1}_elapsed_seconds"] = a.get("elapsed_seconds", "")
                 data[f"appliance_{i+1}_elapsed_duration_display"] = a.get("elapsed_duration_display", "")
-                data[f"appliance_{i+1}_active_programme"] = a.get("active_programme", "")
+                data[f"appliance_{i+1}_elapsed_delta_per_second"] = a.get("elapsed_delta_per_second", "")
+                data[f"appliance_{i+1}_remaining_delta_per_second"] = a.get("remaining_delta_per_second", "")
+                data[f"appliance_{i+1}_progress_delta_per_second"] = a.get("progress_delta_per_second", "")
+                data[f"appliance_{i+1}_programme_data_timestamp"] = a.get("programme_data_timestamp", "")
+                data[f"appliance_{i+1}_active_programme" = a.get("active_programme", "")
                 data[f"appliance_{i+1}_programme_key"] = a.get("programme_key", "")
                 data[f"appliance_{i+1}_programme_progress"] = a.get("programme_progress", "")
                 data[f"appliance_{i+1}_programme_progress_display"] = a.get("programme_progress_display", "")
@@ -2416,7 +2446,9 @@ class HomeConnectPlugin(PluginBase):
                 for suf in (
                     "name", "code", "status", "detail", "is_on", "remaining_minutes", "remaining_seconds",
                     "active_programme", "programme_key", "programme_progress", "programme_progress_display",
-                    "remaining_duration_display", "elapsed_seconds", "elapsed_duration_display", "completion_time", "completion_time_display",
+                    "remaining_duration_display", "elapsed_seconds", "elapsed_duration_display",
+                    "elapsed_delta_per_second", "remaining_delta_per_second", "progress_delta_per_second",
+                    "programme_data_timestamp", "completion_time", "completion_time_display",
                     "completion_estimated", "completion_estimate_label", "summary_line", "note_block", "note_row1", "note_row2", "note_row3",
                     "focus_note_block", "connected",
                     "status_indicator", "status_indicator_name",
@@ -2453,6 +2485,10 @@ class HomeConnectPlugin(PluginBase):
                     "remaining_duration_display": format_remaining_duration(mins * 60) if mins is not None else "",
                     "elapsed_seconds": "",
                     "elapsed_duration_display": "",
+                    "elapsed_delta_per_second": "",
+                    "remaining_delta_per_second": "",
+                    "progress_delta_per_second": "",
+                    "programme_data_timestamp": "",
                     "active_programme": "",
                     "programme_key": "",
                     "programme_progress": "",
