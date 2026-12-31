@@ -2424,7 +2424,7 @@ class HomeConnectPlugin(PluginBase):
                 data[f"appliance_{i+1}_remaining_delta_per_second"] = a.get("remaining_delta_per_second", "")
                 data[f"appliance_{i+1}_progress_delta_per_second"] = a.get("progress_delta_per_second", "")
                 data[f"appliance_{i+1}_programme_data_timestamp"] = a.get("programme_data_timestamp", "")
-                data[f"appliance_{i+1}_active_programme" = a.get("active_programme", "")
+                data[f"appliance_{i+1}_active_programme"] = a.get("active_programme", "")
                 data[f"appliance_{i+1}_programme_key"] = a.get("programme_key", "")
                 data[f"appliance_{i+1}_programme_progress"] = a.get("programme_progress", "")
                 data[f"appliance_{i+1}_programme_progress_display"] = a.get("programme_progress_display", "")
