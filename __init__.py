@@ -1293,8 +1293,15 @@ class HomeConnectPlugin(PluginBase):
                 len(err_body),
             )
             if e.code == 429:
-                self._suspend_for_429(3600, err_body)
-                raise HomeConnectRateLimitError(err_body, retry_after=3600) from e
+                retry_after = None
+                if e.headers and e.headers.get("Retry-After"):
+                    try:
+                        retry_after = int(e.headers.get("Retry-After"))
+                    except ValueError:
+                        pass
+                self._suspend_for_429(retry_after, err_body)
+                effective_retry = max(1, int(_RATE_LIMIT["suspended_until"] - time.time()))
+                raise HomeConnectRateLimitError(err_body, retry_after=effective_retry) from e
             detail = err_desc or err_body[:200]
             raise RuntimeError(
                 f"Token request failed: HTTP {e.code}"
@@ -1497,17 +1504,20 @@ class HomeConnectPlugin(PluginBase):
     def _rate_limit_active(self) -> bool:
         return time.time() < float(_RATE_LIMIT.get("suspended_until") or 0)
 
-    def _suspend_for_429(self, retry_after: int, message: str = "") -> None:
-        wait = max(60, int(retry_after))
-        # Daily limit: back off until next UTC midnight + small buffer if message says 1 day
+    def _suspend_for_429(self, retry_after: Optional[int], message: str = "") -> None:
         low = (message or "").lower()
-        if "1 day" in low or "1000" in low or "daily" in low:
-            # Suspend until next UTC midnight
+        # Our own conservative budget resets at UTC midnight. Provider 429s do
+        # not: honour Retry-After, or the provider's explicit remaining-period
+        # message when the header is absent.
+        if "local daily api budget exhausted" in low:
             now = time.time()
-            # seconds until next UTC midnight
             gm = time.gmtime(now)
             elapsed = gm.tm_hour * 3600 + gm.tm_min * 60 + gm.tm_sec
-            wait = max(wait, 86400 - elapsed + 60)
+            wait = max(60, 86400 - elapsed + 60)
+        else:
+            parsed = re.search(r"remaining period of\s+(\d+)\s+seconds", low)
+            provider_wait = int(parsed.group(1)) if parsed else 0
+            wait = max(60, int(retry_after or provider_wait or 3600))
         _RATE_LIMIT["suspended_until"] = time.time() + wait
         _RATE_LIMIT["last_429_message"] = (message or "")[:200]
         logger.warning(
@@ -1574,15 +1584,16 @@ class HomeConnectPlugin(PluginBase):
             except urllib.error.HTTPError as e:
                 body = e.read().decode("utf-8", errors="replace")[:500]
                 if e.code == 429:
-                    retry_after = 3600
+                    retry_after = None
                     if e.headers and e.headers.get("Retry-After"):
                         try:
                             retry_after = int(e.headers.get("Retry-After"))
                         except ValueError:
                             pass
                     self._suspend_for_429(retry_after, body)
+                    effective_retry = max(1, int(_RATE_LIMIT["suspended_until"] - time.time()))
                     raise HomeConnectRateLimitError(
-                        body or "HTTP 429", retry_after=retry_after
+                        body or "HTTP 429", retry_after=effective_retry
                     ) from e
                 if e.code in HTTP_RETRY_STATUS and attempt < HTTP_RETRY_MAX:
                     delay = HTTP_RETRY_BACKOFF_SEC * attempt
@@ -1882,8 +1893,8 @@ class HomeConnectPlugin(PluginBase):
         else:
             hint = "Using token priority refresh > id > access"
         return {
-            "plugin_version": "2.8.3",
-            "release_date": "31-Dec-2026",
+            "plugin_version": "2.8.4",
+            "release_date": "01-Jan-2027",
             "oauth_flow": "authorization_code",
             "auth_status": status,
             "authorize_url": (auth_url or "")[:500],
@@ -2174,9 +2185,14 @@ class HomeConnectPlugin(PluginBase):
                     # AutoCountingDeltaPerSecond companions. Refresh at the same
                     # appliance cadence (capped at 15 minutes), even when status
                     # already contains a remaining-time field.
-                    program_interval = max(5 * 60, min(status_interval, 15 * 60))
+                    needs_program_data = (
+                        not time_items
+                        or not self._status_already_has_remaining(status_items)
+                        or not (_PROGRAM_CACHE.get(ha_id) or {}).get("key")
+                    )
                     program_due = force or (
-                        now - float(poll_state.get("last_program_poll") or 0) >= program_interval
+                        needs_program_data
+                        and now - float(poll_state.get("last_program_poll") or 0) >= 15 * 60
                     )
                     if program_due and self._budget_remaining() > 0:
                         before_calls = int(_API_BUDGET.get("count") or 0)

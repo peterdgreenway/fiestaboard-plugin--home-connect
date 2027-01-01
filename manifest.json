@@ -1,8 +1,8 @@
 {
   "id": "home_connect",
   "name": "Home Connect",
-  "version": "2.8.3",
-  "description": "Home Connect: adaptive priority-based appliance polling, access-token reuse, persistent last-known readings and protected daily API budget.",
+  "version": "2.8.4",
+  "description": "Home Connect: adaptive priority-based polling, efficient active-programme reads, provider-respecting rate-limit backoff and protected daily API budget.",
   "author": "peterdgreenway",
   "icon": "home",
   "category": "data",
