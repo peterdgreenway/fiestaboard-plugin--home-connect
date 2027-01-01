@@ -94,8 +94,8 @@ def test_demo_exposes_new_read_only_attributes():
     p = mod.HomeConnectPlugin({})
     p.config = {"demo_mode": True}
     result = p.fetch_data()
-    assert result.data["plugin_version"] == "2.8.1"
-    assert result.data["release_date"] == "Tue, 29-Dec-2026"
+    assert result.data["plugin_version"] == "2.8.4"
+    assert result.data["release_date"] == "01-Jan-2027"
     assert result.data["adaptive_polling"] == "YES"
     assert result.data["polling_timezone"] == "Europe/London"
     assert "active_programme" in result.data
@@ -198,7 +198,7 @@ def test_credential_change_invalidates_token_and_appliance_cache(monkeypatch):
 
 
 def test_daily_api_budget_is_925():
-    assert p.DAILY_API_BUDGET == 925
+    assert mod.DAILY_API_BUDGET == 925
 
 
 def test_oauth_refresh_is_blocked_when_local_daily_budget_is_exhausted(monkeypatch):
@@ -214,3 +214,29 @@ def test_oauth_refresh_is_blocked_when_local_daily_budget_is_exhausted(monkeypat
         assert False, "expected local budget guard"
     except mod.HomeConnectRateLimitError as exc:
         assert "daily API budget exhausted" in str(exc)
+
+
+def test_provider_rate_limit_uses_explicit_remaining_period(monkeypatch):
+    p = mod.HomeConnectPlugin({})
+    now = 1_798_800_000.0
+    monkeypatch.setattr(mod.time, "time", lambda: now)
+    monkeypatch.setattr(mod, "_save_persistent_state", lambda: None)
+    p._suspend_for_429(None, '{"description":"Requests are blocked during the remaining period of 9987 seconds.","key":"429"}')
+    assert mod._RATE_LIMIT["suspended_until"] == now + 9987
+
+def test_provider_retry_after_takes_precedence(monkeypatch):
+    p = mod.HomeConnectPlugin({})
+    now = 1_798_800_000.0
+    monkeypatch.setattr(mod.time, "time", lambda: now)
+    monkeypatch.setattr(mod, "_save_persistent_state", lambda: None)
+    p._suspend_for_429(120, '{"description":"remaining period of 9987 seconds"}')
+    assert mod._RATE_LIMIT["suspended_until"] == now + 120
+
+def test_local_budget_still_suspends_to_utc_midnight(monkeypatch):
+    p = mod.HomeConnectPlugin({})
+    now = 1_798_800_000.0
+    monkeypatch.setattr(mod.time, "time", lambda: now)
+    monkeypatch.setattr(mod, "_save_persistent_state", lambda: None)
+    p._suspend_for_429(3600, "local daily API budget exhausted (925/day)")
+    assert mod._RATE_LIMIT["suspended_until"] > now + 3600
+
