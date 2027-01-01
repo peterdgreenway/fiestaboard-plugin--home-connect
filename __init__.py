@@ -1893,8 +1893,8 @@ class HomeConnectPlugin(PluginBase):
         else:
             hint = "Using token priority refresh > id > access"
         return {
-            "plugin_version": "2.8.3",
-            "release_date": "31-Dec-2026",
+            "plugin_version": "2.8.4",
+            "release_date": "01-Jan-2027",
             "oauth_flow": "authorization_code",
             "auth_status": status,
             "authorize_url": (auth_url or "")[:500],
